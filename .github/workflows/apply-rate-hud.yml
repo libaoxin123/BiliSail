@@ -15,44 +15,60 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Apply centered rate HUD
+      - name: Prepare base
         run: |
+          set +e
           LOG=/tmp/apply.log
-          base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py
-          md5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)
-          STATUS=ok
-          [ "$md5" = "73681fefb811032ed30eaf320a9a952d" ] || STATUS=script-mismatch
+          : > "$LOG"
+          base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py 2>>"$LOG"
+          echo "DECODE_RC=$?" >> "$LOG"
+          echo "SCRIPT_MD5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)" >> "$LOG"
           git config user.name rate-hud-bot
           git config user.email rate-hud-bot@users.noreply.github.com
-          git remote add upstream https://github.com/CKopoer/BiliSail.git || true
+          git remote add upstream https://github.com/CKopoer/BiliSail.git >> "$LOG" 2>&1
           git fetch --depth=1 upstream master >> "$LOG" 2>&1
+          echo "FETCH_RC=$?" >> "$LOG"
           git reset --hard FETCH_HEAD >> "$LOG" 2>&1
-          echo "SCRIPT_MD5=$md5" >> "$LOG"
           echo "BASE=$(git rev-parse HEAD)" >> "$LOG"
-          if [ "$STATUS" = ok ]; then
-            python3 /tmp/apply_hud.py >> "$LOG" 2>&1 || STATUS=script-failed
-          fi
+
+      - name: Apply and push
+        run: |
+          set +e
+          LOG=/tmp/apply.log
+          echo "HEAD_AFTER_BASE=$(git rev-parse HEAD)" >> "$LOG"
+          python3 /tmp/apply_hud.py >> "$LOG" 2>&1
+          echo "EDIT_RC=$?" >> "$LOG"
           want() { md5sum "$1" | cut -d' ' -f1 | grep -qx "$2"; }
-          if [ "$STATUS" = ok ]; then
-            want lib/features/playback/presentation/playback_panel.dart 8d93683703cecd79fecdf568053d270f || STATUS=md5-panel
-            want lib/features/playback/presentation/mobile_player_controls.dart e6d69df30aa2374d6acfc85282756f51 || STATUS=md5-controls
-            want test/features/playback/playback_panel_test.dart 93af7ec4d3dd845f730434e7455a274d || STATUS=md5-test
-            want integration_test/windows_playback_test.dart c669a1ea39d75c5d260038bfcea03d79 || STATUS=md5-integration
-          fi
+          STATUS=ok
+          want lib/features/playback/presentation/playback_panel.dart 8d93683703cecd79fecdf568053d270f || STATUS=md5-panel
+          want lib/features/playback/presentation/mobile_player_controls.dart e6d69df30aa2374d6acfc85282756f51 || STATUS=md5-controls
+          want test/features/playback/playback_panel_test.dart 93af7ec4d3dd845f730434e7455a274d || STATUS=md5-test
+          want integration_test/windows_playback_test.dart c669a1ea39d75c5d260038bfcea03d79 || STATUS=md5-integration
+          grep -q CHECKS=OK "$LOG" || STATUS=checks-failed
           echo "STATUS=$STATUS" >> "$LOG"
           git status --porcelain >> "$LOG" 2>&1
           if [ "$STATUS" = ok ]; then
-            git add -A
+            git add -A >> "$LOG" 2>&1
             git commit -m "feat(player): center the hold-to-speed hint as a compact Material bar" >> "$LOG" 2>&1
+            echo "COMMIT_RC=$?" >> "$LOG"
             git diff --stat HEAD~1 HEAD >> "$LOG" 2>&1
             git push --force origin HEAD:refs/heads/master >> "$LOG" 2>&1
             echo "PUSH_MASTER_RC=$?" >> "$LOG"
             git push --force origin HEAD:refs/heads/fix/center-rate-hud >> "$LOG" 2>&1
             echo "PUSH_FIX_RC=$?" >> "$LOG"
           fi
-          git checkout -q -B rate-hud-diag FETCH_HEAD >> "$LOG" 2>&1
+
+      - name: Upload log to diag branch
+        if: always()
+        run: |
+          set +e
+          git checkout -q -B rate-hud-diag FETCH_HEAD
+          echo "CHECKOUT_RC=$?"
           mkdir -p .diag
-          cp "$LOG" .diag/apply.log
+          cp /tmp/apply.log .diag/apply.log
+          echo "ended at $(date -u +%FT%TZ)" >> .diag/apply.log
           git add -f .diag/apply.log
-          git commit -qm "chore: apply log" >> "$LOG" 2>&1
-          git push --force origin HEAD:refs/heads/rate-hud-diag 2>&1 | tail -3
+          git commit -qm "chore: apply log"
+          echo "LOGCOMMIT_RC=$?"
+          git push --force origin HEAD:refs/heads/rate-hud-diag
+          echo "PUSH_DIAG_RC=$?"
