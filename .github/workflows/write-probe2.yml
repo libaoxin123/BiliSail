@@ -1,0 +1,24 @@
+name: write probe 2
+
+on:
+  push:
+    branches: [apply-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Try pushing a file from the workflow token
+        run: |
+          mkdir -p .probe
+          echo "probe2-ok $(date -u +%FT%TZ)" > .probe/p2.txt
+          git config user.name "probe-bot"
+          git config user.email "probe-bot@users.noreply.github.com"
+          git add -f .probe/p2.txt
+          git commit -m "chore: write probe 2"
+          git push origin HEAD:refs/heads/apply-fix-out
