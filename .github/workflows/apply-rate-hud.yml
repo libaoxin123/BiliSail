@@ -3,17 +3,29 @@ name: apply-rate-hud
 on:
   push:
     branches: [apply-fix]
+  workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
   apply:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+
+      - name: Marker
+        run: |
+          set +e
+          mkdir -p .probe
+          echo "started $(date -u +%FT%TZ)" > .probe/started.txt
+          git config user.name rate-hud-bot
+          git config user.email rate-hud-bot@users.noreply.github.com
+          git add -f .probe/started.txt
+          git commit -qm "chore: applier started"
+          git push origin HEAD:refs/heads/apply-fix-out
 
       - name: Prepare base
         run: |
@@ -23,8 +35,6 @@ jobs:
           base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py 2>>"$LOG"
           echo "DECODE_RC=$?" >> "$LOG"
           echo "SCRIPT_MD5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)" >> "$LOG"
-          git config user.name rate-hud-bot
-          git config user.email rate-hud-bot@users.noreply.github.com
           git remote add upstream https://github.com/CKopoer/BiliSail.git >> "$LOG" 2>&1
           git fetch --depth=1 upstream master >> "$LOG" 2>&1
           echo "FETCH_RC=$?" >> "$LOG"
