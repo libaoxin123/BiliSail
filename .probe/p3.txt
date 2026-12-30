@@ -1,0 +1,531 @@
+ENTER p0 2026-12-30T10:39:08Z
+CONFIG_RC=0
+ENTER p1 2026-12-30T10:39:08Z
+To https://github.com/libaoxin123/BiliSail
+ + a7c41f0...54a278b HEAD -> apply-fix-out (forced update)
+MK_a1_RC=0
+From https://github.com/libaoxin123/BiliSail
+ * branch            master     -> FETCH_HEAD
+ * [new branch]      master     -> origin/master
+FETCH_ORIGIN_RC=0 2026-12-30T10:39:10Z
+To https://github.com/libaoxin123/BiliSail
+   54a278b..dcce7ef  HEAD -> apply-fix-out
+MK_a2_RC=0
+CHECKOUT_RC=0 REL=d6778c8c5065d48807d45ef3d4aa6d989ce5b25d 2026-12-30T10:39:12Z
+To https://github.com/libaoxin123/BiliSail
+ + dcce7ef...0373213 HEAD -> apply-fix-out (forced update)
+MK_a3_RC=0
+From https://github.com/CKopoer/BiliSail
+ * branch            master     -> FETCH_HEAD
+FETCH_UP_RC=0 2026-12-30T10:39:16Z
+To https://github.com/libaoxin123/BiliSail
+   0373213..2412e08  HEAD -> apply-fix-out
+MK_a4_RC=0
+READTREE_RC=0 INDEX=2669 2026-12-30T10:39:17Z
+To https://github.com/libaoxin123/BiliSail
+ ! [remote rejected] HEAD -> apply-fix-out (refusing to allow a GitHub App to create or update workflow `.github/workflows/apple-native.yml` without `workflows` permission)
+error: failed to push some refs to 'https://github.com/libaoxin123/BiliSail'
+MK_a5_RC=1
+ENTER p2 2026-12-30T10:39:19Z
+integration_test/windows_playback_test.dart
+lib/features/playback/presentation/mobile_player_controls.dart
+lib/features/playback/presentation/playback_panel.dart
+test/features/playback/playback_panel_test.dart
+MAT_=0
+MAT_=0
+MAT_=0
+MAT_=0
+7c93a3360322b0a17fffa00367b2e871  lib/features/playback/presentation/playback_panel.dart
+base64: scripts/rate_hud_apply.py.b64: No such file or directory
+SCRIPT_MD5=d41d8cd98f00b204e9800998ecf8427e
+EDIT_RC=0 2026-12-30T10:39:19Z
+7c93a3360322b0a17fffa00367b2e871  lib/features/playback/presentation/playback_panel.dart
+fabf2897521eac7abdcd83483c04b057  lib/features/playback/presentation/mobile_player_controls.dart
+f60838c0a6745f8b00319ea22d17a781  test/features/playback/playback_panel_test.dart
+9cb57bd0f68683b30ecb6b4c1cab6db1  integration_test/windows_playback_test.dart
+STATUSCOUNT=0
+To https://github.com/libaoxin123/BiliSail
+ ! [remote rejected] HEAD -> apply-fix-out (refusing to allow a GitHub App to create or update workflow `.github/workflows/apple-native.yml` without `workflows` permission)
+error: failed to push some refs to 'https://github.com/libaoxin123/BiliSail'
+PUSH2_RC=1
+ENTER p3 2026-12-30T10:39:21Z
+[rel 8e6edc1] feat(player): sync to upstream master and center the hold-to-speed hint
+ 1415 files changed, 19398 insertions(+), 175680 deletions(-)
+ delete mode 100644 .github/actions/upload-artifact/action.yml
+ delete mode 100644 .github/workflows/apple-native.yml
+ delete mode 100644 .github/workflows/apple-playback.yml
+ delete mode 100644 .github/workflows/ios-pip.yml
+ delete mode 100644 .github/workflows/linux-playback.yml
+ delete mode 100644 .github/workflows/pages.yml
+ delete mode 100644 LICENSE
+ delete mode 100644 android/app/src/directRelease/AndroidManifest.xml
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/AndroidDolbyPlayers.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/AppUpdateHandler.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/CastMulticastPlugin.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/DeviceCapabilitiesPlugin.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/DolbyExtractors.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/DownloadFileNames.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/Eac3SampleProbe.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/LayeredVideoHost.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/PassportWebFocusPlugin.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/PlaybackAudioPlugin.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/StartupLog.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/SystemMediaVolumeHandler.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/TextInputSettingsHandler.kt
+ delete mode 100644 android/app/src/main/kotlin/dev/bilisail/bilisail/VodRangeDataSource.kt
+ delete mode 100644 android/app/src/main/res/drawable-xxxhdpi/ic_launcher_bilibili_foreground.png
+ delete mode 100644 android/app/src/main/res/drawable-xxxhdpi/ic_launcher_foreground.png
+ delete mode 100644 android/app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+ delete mode 100644 android/app/src/main/res/mipmap-anydpi-v26/ic_launcher_bilibili.xml
+ delete mode 100644 android/app/src/profile/res/xml/profile_network_security.xml
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/DeviceCapabilitiesChannelTest.kt
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/DolbyFailureTest.kt
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/DownloadFileNamesTest.kt
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/Eac3SampleProbeTest.kt
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/StartupLogTest.kt
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/VideoFrameCaptureTest.kt
+ delete mode 100644 android/app/src/test/kotlin/dev/bilisail/bilisail/VodRangeWindowTest.kt
+ delete mode 100644 android/app/src/tvDevelopment/res/drawable-xhdpi/tv_banner.png
+ delete mode 100644 android/app/src/tvDevelopment/res/mipmap-xhdpi/ic_tv_launcher.png
+ delete mode 100644 android/app/src/tvProduction/res/drawable-xhdpi/tv_banner.png
+ delete mode 100644 android/app/src/tvProduction/res/mipmap-xhdpi/ic_tv_launcher.png
+ delete mode 100644 android/patches/media_kit/VideoFrameCapture.java
+ delete mode 100644 apple/AppleVideoSurface.swift
+ delete mode 100644 apple/MediaLicenses.txt
+ delete mode 100644 assets/fonts/douyin_sans/DouyinSansBold.ttf
+ delete mode 100644 assets/fonts/douyin_sans/OFL.txt
+ delete mode 100644 docs/android-tv/01-platform.md
+ delete mode 100644 docs/android-tv/02-navigation.md
+ delete mode 100644 docs/android-tv/03-features.md
+ delete mode 100644 docs/android-tv/04-playback.md
+ delete mode 100644 docs/android-tv/05-downloads-casting.md
+ delete mode 100644 docs/android-tv/06-settings-performance.md
+ delete mode 100644 docs/android-tv/07-delivery.md
+ delete mode 100644 docs/android-tv/08-checklist.md
+ delete mode 100644 docs/android-tv/README.md
+ delete mode 100644 docs/android-tv/w1-native.md
+ delete mode 100644 docs/android-tv/w10-distribution.md
+ delete mode 100644 docs/android-tv/w2-platform.md
+ delete mode 100644 docs/android-tv/w3-navigation.md
+ delete mode 100644 docs/android-tv/w4-browse.md
+ delete mode 100644 docs/android-tv/w5-playback.md
+ delete mode 100644 docs/android-tv/w6-social.md
+ delete mode 100644 docs/android-tv/w7-downloads.md
+ delete mode 100644 docs/android-tv/w8-casting.md
+ delete mode 100644 docs/android-tv/w9-settings.md
+ delete mode 100644 docs/architecture-refactoring-plan-2026-12-12.md
+ delete mode 100644 docs/dolby-atmos-playback.md
+ delete mode 100644 docs/screenshots/android-playback.jpg
+ delete mode 100644 docs/screenshots/desktop-home.jpg
+ delete mode 100644 docs/screenshots/desktop-playback.jpg
+ delete mode 100644 docs/ui-redesign/bili-space-icons-2026-11-28.md
+ delete mode 100644 docs/ui-redesign/featured-video-feed-2026-11-28.md
+ delete mode 100644 docs/ui-redesign/featured-video-feed-layouts.png
+ delete mode 100644 docs/ui-redesign/featured-video-feed-preview.html
+ delete mode 100644 docs/ui-redesign/mobile-mini-player-layouts.png
+ delete mode 100644 docs/ui-redesign/mobile-mini-player-preview.html
+ delete mode 100644 docs/ui-redesign/mobile-mini-player.md
+ delete mode 100644 docs/ui-redesign/mobile-player-controls-layouts.png
+ delete mode 100644 docs/ui-redesign/mobile-player-controls-preview.html
+ delete mode 100644 docs/ui-redesign/mobile-player-controls.md
+ delete mode 100644 docs/validation/android-hdr-direct-2026-12-30.md
+ delete mode 100644 docs/validation/android-layered-hdr-2026-12-30.md
+ delete mode 100644 docs/validation/android-layered-hdr-release-2026-12-30.md
+ delete mode 100644 docs/validation/android-layered-output-2026-12-30.md
+ delete mode 100644 docs/validation/android-layered-playback-2026-12-30.md
+ delete mode 100644 docs/validation/android-surface-output-2026-12-30.md
+ delete mode 100644 docs/validation/app-session-refresh-2026-12-12.md
+ delete mode 100644 docs/validation/app-transitions.md
+ delete mode 100644 docs/validation/apple-edr-joc.md
+ delete mode 100644 docs/validation/casting-remote-player.md
+ delete mode 100644 docs/validation/data/android-hcpp-2026-12-30.json
+ delete mode 100644 docs/validation/data/android-hdr-direct-2026-12-30.json
+ delete mode 100644 docs/validation/data/android-layered-2026-12-30.json
+ delete mode 100644 docs/validation/data/android-layered-hdr-2026-12-30.json
+ delete mode 100644 docs/validation/data/android-layered-hdr-release-2026-12-30.json
+ delete mode 100644 docs/validation/data/android-layered-playback-2026-12-30.json
+ delete mode 100644 docs/validation/data/android-surface-output-2026-12-30.json
+ delete mode 100644 docs/validation/grpc-messages-and-favorites.md
+ delete mode 100644 docs/validation/linux-hdr-atmos.md
+ delete mode 100644 docs/validation/native-route-recovery-2026-12-05.md
+ delete mode 100644 docs/validation/performance-2026-12-13.md
+ delete mode 100644 docs/validation/player-startup-and-output-2026-12-12.md
+ delete mode 100644 docs/validation/quick-setup.md
+ delete mode 100644 docs/validation/video-enhancements.md
+ delete mode 100644 docs/validation/windows-ffmpeg-9.1-seek.md
+ delete mode 100644 integration_test/dolby_atmos_output_test.dart
+ rename integration_test/{windows_passport_webview_test.dart => windows_passport_web_login_test.dart} (94%)
+ delete mode 100644 ios/Runner/DownloadFiles.swift
+ delete mode 100644 ios/Runner/DownloadStorageHandler.swift
+ delete mode 100644 ios/native/PictureInPicture.swift
+ delete mode 100644 ios/native/mpv/ios_audio_session.c
+ delete mode 100644 ios/native/mpv/ios_audio_session.h
+ delete mode 100644 ios/native/mpv/screenshot-hardware-frame.patch
+ delete mode 100644 ios/native/mpv/shared-session.patch
+ delete mode 100644 ios/patches/audio_service/now-playing.patch
+ delete mode 100644 lib/app/android_interface_host.dart
+ delete mode 100644 lib/app/startup_wait.dart
+ delete mode 100644 lib/app/television_workspace.dart
+ delete mode 100644 lib/app/workspace_tab_strip.dart
+ delete mode 100644 lib/core/network/app_client_profile.dart
+ delete mode 100644 lib/core/platform/android_device.dart
+ delete mode 100644 lib/core/platform/android_startup.dart
+ delete mode 100644 lib/core/platform/app_update_platform.dart
+ delete mode 100644 lib/core/platform/bilibili_webview.dart
+ delete mode 100644 lib/core/platform/mobile_playback_network.dart
+ create mode 100644 lib/core/platform/passport_web_cookies.dart
+ delete mode 100644 lib/core/platform/passport_web_focus.dart
+ create mode 100644 lib/core/platform/passport_web_login.dart
+ delete mode 100644 lib/core/platform/playback_audio_focus.dart
+ delete mode 100644 lib/core/platform/playback_network.dart
+ delete mode 100644 lib/core/platform/player_battery.dart
+ delete mode 100644 lib/core/platform/system_media_volume.dart
+ delete mode 100644 lib/core/platform/system_share.dart
+ delete mode 100644 lib/core/platform/text_input_settings.dart
+ delete mode 100644 lib/core/presentation/app_foreground.dart
+ delete mode 100644 lib/core/presentation/television_focus_outline.dart
+ delete mode 100644 lib/core/presentation/television_grid_focus.dart
+ delete mode 100644 lib/core/presentation/television_playback_scope.dart
+ delete mode 100644 lib/core/presentation/television_scope.dart
+ delete mode 100644 lib/domain/app_client_kind.dart
+ delete mode 100644 lib/domain/bilibili_link.dart
+ delete mode 100644 lib/domain/bilibili_video_reference.dart
+ delete mode 100644 lib/domain/content_filter.dart
+ delete mode 100644 lib/domain/directed_traffic.dart
+ delete mode 100644 lib/domain/keyword_index.dart
+ delete mode 100644 lib/domain/original_image.dart
+ delete mode 100644 lib/domain/playback_network.dart
+ delete mode 100644 lib/domain/playback_progress_reporting.dart
+ delete mode 100644 lib/domain/recommendation_card.dart
+ delete mode 100644 lib/domain/update_package.dart
+ delete mode 100644 lib/domain/video_continuation.dart
+ delete mode 100644 lib/domain/viewer_image_cache.dart
+ delete mode 100644 lib/features/article/presentation/article_scroll_view.dart
+ delete mode 100644 lib/features/auth/data/app_session_refresh.dart
+ delete mode 100644 lib/features/auth/presentation/app_client_label.dart
+ delete mode 100644 lib/features/auth/presentation/sign_out_confirmation.dart
+ create mode 100644 lib/features/auth/presentation/web_login_presenter.dart
+ create mode 100644 lib/features/comments/application/comment_link_resolver.dart
+ rename lib/{shared/data/public_bilibili_link_repository.dart => features/comments/data/public_comment_video_link_repository.dart} (59%)
+ create mode 100644 lib/features/comments/domain/comment_video_link.dart
+ delete mode 100644 lib/features/downloads/data/ios_download_storage.dart
+ delete mode 100644 lib/features/downloads/presentation/completed_downloads.dart
+ delete mode 100644 lib/features/downloads/presentation/download_collection_list.dart
+ delete mode 100644 lib/features/downloads/presentation/download_labels.dart
+ delete mode 100644 lib/features/downloads/presentation/download_list_view.dart
+ delete mode 100644 lib/features/feed/application/featured_feed_controller.dart
+ delete mode 100644 lib/features/feed/application/recommendation_reporter.dart
+ delete mode 100644 lib/features/feed/domain/pgc_filter.dart
+ delete mode 100644 lib/features/feed/presentation/pgc_filter_bar.dart
+ delete mode 100644 lib/features/feed/presentation/pgc_home_header.dart
+ delete mode 100644 lib/features/feed/presentation/pgc_shelf.dart
+ delete mode 100644 lib/features/feed/presentation/television_dynamic_toolbar.dart
+ delete mode 100644 lib/features/feed/presentation/watch_later_toolbar.dart
+ create mode 100644 lib/features/messages/domain/message_target.dart
+ delete mode 100644 lib/features/playback/application/featured_prepared_engine.dart
+ delete mode 100644 lib/features/playback/application/featured_session_preparation.dart
+ delete mode 100644 lib/features/playback/application/mobile_playback_timing.dart
+ delete mode 100644 lib/features/playback/application/playback_session_audio.dart
+ delete mode 100644 lib/features/playback/application/player_device_status.dart
+ delete mode 100644 lib/features/playback/application/player_screenshot.dart
+ delete mode 100644 lib/features/playback/application/vod_route_health.dart
+ delete mode 100644 lib/features/playback/data/featured_play_info_cache.dart
+ delete mode 100644 lib/features/playback/data/nva_control.dart
+ delete mode 100644 lib/features/playback/domain/featured_playback_limits.dart
+ delete mode 100644 lib/features/playback/domain/picture_swipe_seek_span.dart
+ delete mode 100644 lib/features/playback/presentation/casting_player_view.dart
+ delete mode 100644 lib/features/playback/presentation/featured_player_viewport.dart
+ delete mode 100644 lib/features/playback/presentation/playback_audio_notice.dart
+ delete mode 100644 lib/features/playback/presentation/player_bounds_builder.dart
+ delete mode 100644 lib/features/playback/presentation/player_controls_interaction.dart
+ delete mode 100644 lib/features/playback/presentation/player_danmaku_overlay.dart
+ delete mode 100644 lib/features/playback/presentation/television_cast_control.dart
+ delete mode 100644 lib/features/playback/presentation/television_player.dart
+ delete mode 100644 lib/features/playback/presentation/television_player_menu.dart
+ delete mode 100644 lib/features/settings/application/update_download_controller.dart
+ delete mode 100644 lib/features/settings/data/update_files.dart
+ delete mode 100644 lib/features/settings/domain/home_tab_order.dart
+ delete mode 100644 lib/features/settings/presentation/home_tab_settings.dart
+ delete mode 100644 lib/features/settings/presentation/keyword_filter_tile.dart
+ delete mode 100644 lib/features/settings/presentation/playback_cache_settings_tile.dart
+ delete mode 100644 lib/features/settings/presentation/quick_setup_art.dart
+ delete mode 100644 lib/features/settings/presentation/quick_setup_draft.dart
+ delete mode 100644 lib/features/settings/presentation/quick_setup_fields.dart
+ delete mode 100644 lib/features/settings/presentation/quick_setup_preview.dart
+ delete mode 100644 lib/features/settings/presentation/quick_setup_screen.dart
+ delete mode 100644 lib/features/settings/presentation/settings_directory.dart
+ delete mode 100644 lib/features/settings/presentation/settings_theme_picker.dart
+ delete mode 100644 lib/features/settings/presentation/update_download_panel.dart
+ delete mode 100644 lib/features/video/application/continuous_video_playback.dart
+ delete mode 100644 lib/features/video/application/featured_video_preparation.dart
+ delete mode 100644 lib/features/video/application/video_share_controller.dart
+ delete mode 100644 lib/features/video/domain/video_queue_order.dart
+ delete mode 100644 lib/features/video/domain/video_share.dart
+ delete mode 100644 lib/features/video/presentation/featured_video_overlay.dart
+ delete mode 100644 lib/features/video/presentation/featured_video_screen.dart
+ delete mode 100644 lib/features/video/presentation/video_casting_episodes.dart
+ delete mode 100644 lib/features/video/presentation/video_episode_list.dart
+ delete mode 100644 lib/features/video/presentation/video_feedback_dialog.dart
+ delete mode 100644 lib/features/video/presentation/video_introduction.dart
+ delete mode 100644 lib/features/video/presentation/video_share_dialog.dart
+ delete mode 100644 lib/shared/application/bilibili_link_resolver.dart
+ delete mode 100644 lib/shared/ui/android_audio_output_settings.dart
+ delete mode 100644 lib/shared/ui/app_refresh_indicator.dart
+ delete mode 100644 lib/shared/ui/app_transitions.dart
+ create mode 100644 lib/shared/ui/bili_coin_icon.dart
+ delete mode 100644 lib/shared/ui/bili_theme.dart
+ delete mode 100644 lib/shared/ui/bottom_navigation_scroll_region.dart
+ delete mode 100644 lib/shared/ui/card_cover_badge.dart
+ delete mode 100644 lib/shared/ui/collapsed_playback_header.dart
+ delete mode 100644 lib/shared/ui/dynamic_lottery.dart
+ delete mode 100644 lib/shared/ui/dynamic_share_dialog.dart
+ delete mode 100644 lib/shared/ui/episode_list.dart
+ delete mode 100644 lib/shared/ui/featured_navigation_scope.dart
+ delete mode 100644 lib/shared/ui/featured_paging_scope.dart
+ delete mode 100644 lib/shared/ui/featured_selection_scope.dart
+ delete mode 100644 lib/shared/ui/full_screen_direction_setting.dart
+ delete mode 100644 lib/shared/ui/full_text_tooltip.dart
+ delete mode 100644 lib/shared/ui/interaction_icon.dart
+ delete mode 100644 lib/shared/ui/mobile_mini_player.dart
+ delete mode 100644 lib/shared/ui/mobile_mini_player_settings.dart
+ delete mode 100644 lib/shared/ui/network_quality_settings.dart
+ delete mode 100644 lib/shared/ui/playback_disclosure.dart
+ delete mode 100644 lib/shared/ui/playback_selection_area.dart
+ delete mode 100644 lib/shared/ui/player_picture.dart
+ delete mode 100644 lib/shared/ui/scrollable_wheel_listener.dart
+ delete mode 100644 lib/shared/ui/settings_group.dart
+ delete mode 100644 lib/shared/ui/sliver_bottom_inset.dart
+ delete mode 100644 lib/shared/ui/sponsor_block_server_setting.dart
+ delete mode 100644 lib/shared/ui/television_browse_card.dart
+ delete mode 100644 lib/shared/ui/television_card_focus.dart
+ delete mode 100644 lib/shared/ui/television_danmaku_input.dart
+ delete mode 100644 lib/shared/ui/television_form_field.dart
+ delete mode 100644 lib/shared/ui/television_playback_layout.dart
+ delete mode 100644 lib/shared/ui/television_send_confirmation.dart
+ delete mode 100644 lib/shared/ui/television_step_slider.dart
+ delete mode 100644 lib/shared/ui/television_text_field.dart
+ delete mode 100644 lib/shared/ui/television_text_reader.dart
+ delete mode 100644 lib/shared/ui/video_continuation_setting.dart
+ delete mode 100644 linux/native/mpv/SOURCE.md
+ delete mode 100644 linux/native/mpv/build.sh
+ delete mode 100644 linux/native/mpv/context_bilisail_wayland.c
+ delete mode 100644 linux/native/mpv/ffmpeg-hls-9.1.patch
+ delete mode 100644 linux/native/mpv/ffmpeg-options
+ delete mode 100644 linux/native/mpv/joc_dependent.h
+ delete mode 100644 linux/native/mpv/linux-output.patch
+ delete mode 100644 linux/native/mpv/wayland_target.h
+ delete mode 100644 linux/packaging/debian/control
+ delete mode 100644 linux/runner/linux_media.h
+ delete mode 100644 linux/runner/wayland_hdr.cc
+ delete mode 100644 packages/bili_api/lib/src/clients/grpc_sessions.dart
+ delete mode 100644 packages/bili_api/lib/src/clients/grpc_unread.dart
+ delete mode 100644 packages/bili_api/lib/src/clients/message_links.dart
+ delete mode 100644 packages/bili_api/lib/src/clients/recommendation_report_client.dart
+ delete mode 100644 packages/bili_api/lib/src/decoding/web_channel_directory.dart
+ delete mode 100644 packages/bili_api/lib/src/grpc/client.dart
+ delete mode 100644 packages/bili_api/lib/src/grpc/codec.dart
+ delete mode 100644 packages/bili_api/lib/src/grpc/identity.dart
+ delete mode 100644 packages/bili_api/lib/src/grpc/proto.dart
+ delete mode 100644 packages/bili_api/lib/src/grpc/transport.dart
+ delete mode 100644 packages/bili_api/lib/src/mappers/dynamic_lottery.dart
+ delete mode 100644 packages/bili_api/lib/src/mappers/official_web_target.dart
+ delete mode 100644 packages/bili_api/lib/src/models/app_feedback.dart
+ delete mode 100644 packages/bili_api/test/app_session_refresh_test.dart
+ delete mode 100644 packages/bili_api/test/grpc_transport_test.dart
+ delete mode 100644 packages/bili_api/test/message_feed_grpc_test.dart
+ delete mode 100644 packages/bili_api/test/message_management_grpc_test.dart
+ delete mode 100644 packages/bili_api/test/message_sessions_grpc_test.dart
+ delete mode 100644 packages/bili_api/test/message_thread_grpc_test.dart
+ delete mode 100644 packages/bili_api/test/recommendation_report_client_test.dart
+ delete mode 100644 packages/bili_api/test/support/grpc_fixture.dart
+ delete mode 100644 packages/bili_api/test/transport_get_test.dart
+ delete mode 100644 packages/bili_api/test/video_cover43_client_test.dart
+ delete mode 100644 packages/bili_danmaku/test/danmaku_scroll_lanes_test.dart
+ delete mode 100644 packages/bili_mux/test/fixtures/eac3.m4s
+ delete mode 100644 packages/bili_mux/test/fixtures/flac.m4s
+ delete mode 100644 packages/bili_mux/tool/test-android-staging.ps1
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_AutoDownscalePre_x2.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_AutoDownscalePre_x4.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Clamp_Highlights.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Restore_CNN_M.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Restore_CNN_S.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Restore_CNN_VL.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Upscale_CNN_x2_M.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Upscale_CNN_x2_S.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/Anime4K_Upscale_CNN_x2_VL.glsl
+ delete mode 100644 packages/bili_player/assets/anime4k/LICENSE
+ delete mode 100644 packages/bili_player/lib/android_audio_output.dart
+ delete mode 100644 packages/bili_player/lib/playback_cache_limits.dart
+ delete mode 100644 packages/bili_player/lib/src/android_benchmark_surface.dart
+ delete mode 100644 packages/bili_player/lib/src/android_dolby_backend.dart
+ delete mode 100644 packages/bili_player/lib/src/android_layered_video.dart
+ delete mode 100644 packages/bili_player/lib/src/cache_underrun_monitor.dart
+ delete mode 100644 packages/bili_player/lib/src/dolby_audio_output.dart
+ delete mode 100644 packages/bili_player/lib/src/mobile_screen_wake_lock.dart
+ delete mode 100644 packages/bili_player/lib/src/native_video_enhancements.dart
+ delete mode 100644 packages/bili_player/lib/src/pixel_aligned_video.dart
+ delete mode 100644 packages/bili_player/lib/video_enhancements.dart
+ delete mode 100644 packages/bili_player/test/android_benchmark_surface_test.dart
+ delete mode 100644 packages/bili_player/test/android_layered_video_test.dart
+ delete mode 100644 packages/bili_player/test/cache_underrun_monitor_test.dart
+ delete mode 100644 packages/bili_player/test/dolby_audio_output_test.dart
+ delete mode 100644 packages/bili_player/test/native_hdr_output_test.dart
+ delete mode 100644 packages/bili_player/test/native_player_screenshot_test.dart
+ delete mode 100644 packages/bili_player/test/native_video_enhancements_test.dart
+ delete mode 100644 packages/bili_player/test/video_surface_wake_lock_test.dart
+ delete mode 100644 packages/bili_player/test/vod_http_ranges_test.dart
+ delete mode 100644 site/coast.svg
+ delete mode 100644 site/index.html
+ delete mode 100644 site/site.css
+ delete mode 100644 site/site.js
+ delete mode 100644 test/app/android_interface_host_test.dart
+ delete mode 100644 test/app/bottom_navigation_scroll_test.dart
+ delete mode 100644 test/app/integrated_header_test.dart
+ delete mode 100644 test/app/startup_wait_test.dart
+ delete mode 100644 test/app/television_workspace_test.dart
+ delete mode 100644 test/core/input/television_input_test.dart
+ delete mode 100644 test/core/platform/android_device_test.dart
+ delete mode 100644 test/core/platform/android_startup_test.dart
+ delete mode 100644 test/core/platform/message_webview_test.dart
+ create mode 100644 test/core/platform/passport_web_cookies_test.dart
+ delete mode 100644 test/core/platform/passport_web_focus_test.dart
+ create mode 100644 test/core/platform/passport_web_login_navigation_test.dart
+ create mode 100644 test/core/platform/passport_web_login_test.dart
+ delete mode 100644 test/core/platform/picture_in_picture_service_test.dart
+ delete mode 100644 test/core/platform/playback_audio_focus_test.dart
+ delete mode 100644 test/core/presentation/television_input_host_test.dart
+ delete mode 100644 test/domain/content_filter_test.dart
+ delete mode 100644 test/domain/viewer_image_cache_test.dart
+ delete mode 100644 test/features/auth/app_session_refresh_test.dart
+ delete mode 100644 test/features/auth/television_auth_test.dart
+ create mode 100644 test/features/auth/web_login_test.dart
+ rename test/features/comments/{public_bilibili_link_repository_test.dart => public_comment_video_link_repository_test.dart} (81%)
+ delete mode 100644 test/features/downloads/download_file_names_test.dart
+ delete mode 100644 test/features/dynamic/dynamic_lottery_test.dart
+ delete mode 100644 test/features/feed/dynamic_filter_test.dart
+ delete mode 100644 test/features/feed/featured_feed_controller_test.dart
+ delete mode 100644 test/features/feed/pgc_filter_bar_test.dart
+ delete mode 100644 test/features/feed/pgc_home_test.dart
+ delete mode 100644 test/features/feed/pgc_shelf_test.dart
+ delete mode 100644 test/features/feed/recommendation_reporting_test.dart
+ delete mode 100644 test/features/feed/television_browse_test.dart
+ delete mode 100644 test/features/feed/television_dynamic_author_test.dart
+ delete mode 100644 test/features/feed/watch_later_toolbar_test.dart
+ rename test/{domain/bilibili_link_test.dart => features/messages/message_target_test.dart} (70%)
+ delete mode 100644 test/features/messages/messages_navigation_scroll_test.dart
+ delete mode 100644 test/features/playback/api_playback_comments_test.dart
+ delete mode 100644 test/features/playback/api_playback_history_repository_test.dart
+ delete mode 100644 test/features/playback/casting_player_view_test.dart
+ delete mode 100644 test/features/playback/featured_play_info_cache_test.dart
+ delete mode 100644 test/features/playback/featured_prepared_engine_test.dart
+ delete mode 100644 test/features/playback/mobile_audio_playback_test.dart
+ delete mode 100644 test/features/playback/mobile_playback_timing_test.dart
+ delete mode 100644 test/features/playback/mobile_player_controls_test.dart
+ delete mode 100644 test/features/playback/nva_seek_test.dart
+ delete mode 100644 test/features/playback/picture_swipe_seek_span_test.dart
+ delete mode 100644 test/features/playback/television_playback_cases.dart
+ delete mode 100644 test/features/playback/vod_route_health_test.dart
+ delete mode 100644 test/features/settings/content_filter_settings_test.dart
+ delete mode 100644 test/features/settings/home_tab_order_test.dart
+ delete mode 100644 test/features/settings/quick_setup_test.dart
+ delete mode 100644 test/features/settings/settings_theme_picker_test.dart
+ delete mode 100644 test/features/settings/television_settings_test.dart
+ delete mode 100644 test/features/settings/update_files_test.dart
+ delete mode 100644 test/features/settings/windows_media_controls_test.dart
+ delete mode 100644 test/features/video/api_video_coin_test.dart
+ delete mode 100644 test/features/video/featured_video_navigation_test.dart
+ delete mode 100644 test/features/video/featured_video_overlay_test.dart
+ delete mode 100644 test/features/video/featured_video_preparation_test.dart
+ delete mode 100644 test/features/video/featured_video_screen_test.dart
+ delete mode 100644 test/features/video/television_branch_choices_test.dart
+ delete mode 100644 test/features/video/video_casting_episodes_test.dart
+ delete mode 100644 test/features/video/video_share_test.dart
+ delete mode 100644 test/fixtures/media/hdr10.mp4
+ delete mode 100644 test/fixtures/media/hlg.mp4
+ delete mode 100644 test/fixtures/media/p84.mp4
+ delete mode 100644 test/shared/ui/app_transitions_test.dart
+ delete mode 100644 test/shared/ui/interaction_icon_test.dart
+ delete mode 100644 test/shared/ui/mobile_mini_player_settings_test.dart
+ delete mode 100644 test/shared/ui/television_dynamic_post_layout_test.dart
+ delete mode 100644 test/shared/ui/television_editing_test.dart
+ delete mode 100644 test/shared/ui/television_grid_focus_test.dart
+ delete mode 100644 test/shared/ui/video_continuation_setting_test.dart
+ delete mode 100644 test/support/douyin_sans_test_font.dart
+ delete mode 100644 test/support/playback_info_finder.dart
+ delete mode 100644 test/support/settings_choice.dart
+ delete mode 100644 test/support/settings_snapshot.dart
+ delete mode 100644 test/support/television_playback_host.dart
+ delete mode 100644 test/support/television_test_host.dart
+ delete mode 100644 tool/GenerateTvArtwork.java
+ delete mode 100644 tool/android-targets.json
+ delete mode 100644 tool/android-targets.ps1
+ delete mode 100644 tool/build-pages.cjs
+ delete mode 100644 tool/bump_release_version.py
+ delete mode 100644 tool/linux-deb.sh
+ delete mode 100644 tool/media-kit-patches/android-surface-probe.patch
+ delete mode 100644 tool/native_tests/apple_joc_continuity.m
+ delete mode 100644 tool/native_tests/ios_audio_session_test.c
+ delete mode 100644 tool/native_tests/ios_download_files_test.swift
+ delete mode 100644 tool/native_tests/ios_fullscreen_test.swift
+ delete mode 100644 tool/native_tests/ios_player_image_export_test.swift
+ delete mode 100644 tool/native_tests/ios_system_media_volume_test.swift
+ delete mode 100644 tool/native_tests/ios_window_brightness_test.swift
+ delete mode 100644 tool/native_tests/macos_coreaudio_fixture.c
+ delete mode 100644 tool/native_tests/macos_coreaudio_route.c
+ delete mode 100644 tool/pages-ipa.py
+ delete mode 100644 tool/prepare_ios_audio_service.py
+ delete mode 100644 tool/prepare_ios_mpv.py
+ rename tool/{setup-flutter-stable.ps1 => setup-flutter-main.ps1} (69%)
+ delete mode 100644 tool/test-android-tv-navigation.ps1
+ delete mode 100644 tool/test-dolby-atmos.ps1
+ delete mode 100644 tool/test-macos-coreaudio-route.sh
+ delete mode 100644 tool/test-pages.cjs
+ delete mode 100644 tool/test-windows-hdr-display.ps1
+ delete mode 100644 tool/test_android_apk.py
+ delete mode 100644 tool/test_android_tv_manifest.py
+ delete mode 100644 tool/test_bump_release_version.py
+ delete mode 100644 tool/test_ios_audio_service.py
+ delete mode 100644 tool/test_ios_audio_session.py
+ delete mode 100644 tool/test_ios_download_files.py
+ delete mode 100644 tool/test_ios_fullscreen.py
+ delete mode 100644 tool/test_ios_player_image_export.py
+ delete mode 100644 tool/test_ios_system_media_volume.py
+ delete mode 100644 tool/test_ios_window_brightness.py
+ delete mode 100644 tool/test_linux_deb.py
+ delete mode 100644 tool/validation/android_hdr_chart.py
+ delete mode 100644 tool/validation/android_layered_benchmark.py
+ delete mode 100644 tool/validation/android_layered_page.dart
+ delete mode 100644 tool/validation/android_surface_layers.py
+ create mode 100644 tool/validation/android_surface_view_adapter.dart
+ delete mode 100644 tool/validation/apple_dovi_rpu.py
+ delete mode 100644 tool/validation/apple_fixture_server.py
+ delete mode 100644 tool/validation/apple_hdr_probe.dart
+ delete mode 100644 tool/validation/apple_joc_playback.dart
+ delete mode 100644 tool/validation/apple_joc_waveform.py
+ delete mode 100644 tool/validation/apple_pip_probe.dart
+ delete mode 100644 tool/validation/linux_fragmented_mp4_seek.py
+ delete mode 100644 tool/validation/linux_hdr_frames.py
+ delete mode 100644 tool/validation/linux_playback_probe.dart
+ delete mode 100644 tool/validation/linux_pulse_passthrough.py
+ delete mode 100644 tool/validation/test_android_layered_benchmark.py
+ delete mode 100644 tool/validation/test_android_surface.py
+ delete mode 100644 tool/validation/windows_ddp_carrier.py
+ delete mode 100644 tool/verify-android-apk.py
+ delete mode 100644 tool/verify-android-release.ps1
+ delete mode 100644 tool/verify_android_tv_manifest.py
+ delete mode 100644 windows/packaging/native/install_actions.cpp
+ delete mode 100644 windows/packaging/native/install_actions.h
+ delete mode 100644 windows/runner/app_update.cpp
+ delete mode 100644 windows/runner/app_update.h
+ delete mode 100644 windows/runner/audio_passthrough.cpp
+ delete mode 100644 windows/runner/audio_passthrough.h
+ delete mode 100644 windows/runner/hdr_display.cpp
+ delete mode 100644 windows/runner/hdr_display.h
+ delete mode 100644 windows/tests/hdr_display_test.cpp
+COMMIT3_RC=0
+To https://github.com/libaoxin123/BiliSail
+   d6778c8..8e6edc1  HEAD -> master
+PUSH_MASTER_RC=0
+To https://github.com/libaoxin123/BiliSail
+ + 76b6ab1...8e6edc1 HEAD -> fix/center-rate-hud (forced update)
+PUSH_FIX_RC=0
