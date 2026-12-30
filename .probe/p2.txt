@@ -1,0 +1,46 @@
+ENTER p0 2026-12-30T10:39:08Z
+CONFIG_RC=0
+ENTER p1 2026-12-30T10:39:08Z
+To https://github.com/libaoxin123/BiliSail
+ + a7c41f0...54a278b HEAD -> apply-fix-out (forced update)
+MK_a1_RC=0
+From https://github.com/libaoxin123/BiliSail
+ * branch            master     -> FETCH_HEAD
+ * [new branch]      master     -> origin/master
+FETCH_ORIGIN_RC=0 2026-12-30T10:39:10Z
+To https://github.com/libaoxin123/BiliSail
+   54a278b..dcce7ef  HEAD -> apply-fix-out
+MK_a2_RC=0
+CHECKOUT_RC=0 REL=d6778c8c5065d48807d45ef3d4aa6d989ce5b25d 2026-12-30T10:39:12Z
+To https://github.com/libaoxin123/BiliSail
+ + dcce7ef...0373213 HEAD -> apply-fix-out (forced update)
+MK_a3_RC=0
+From https://github.com/CKopoer/BiliSail
+ * branch            master     -> FETCH_HEAD
+FETCH_UP_RC=0 2026-12-30T10:39:16Z
+To https://github.com/libaoxin123/BiliSail
+   0373213..2412e08  HEAD -> apply-fix-out
+MK_a4_RC=0
+READTREE_RC=0 INDEX=2669 2026-12-30T10:39:17Z
+To https://github.com/libaoxin123/BiliSail
+ ! [remote rejected] HEAD -> apply-fix-out (refusing to allow a GitHub App to create or update workflow `.github/workflows/apple-native.yml` without `workflows` permission)
+error: failed to push some refs to 'https://github.com/libaoxin123/BiliSail'
+MK_a5_RC=1
+ENTER p2 2026-12-30T10:39:19Z
+integration_test/windows_playback_test.dart
+lib/features/playback/presentation/mobile_player_controls.dart
+lib/features/playback/presentation/playback_panel.dart
+test/features/playback/playback_panel_test.dart
+MAT_=0
+MAT_=0
+MAT_=0
+MAT_=0
+7c93a3360322b0a17fffa00367b2e871  lib/features/playback/presentation/playback_panel.dart
+base64: scripts/rate_hud_apply.py.b64: No such file or directory
+SCRIPT_MD5=d41d8cd98f00b204e9800998ecf8427e
+EDIT_RC=0 2026-12-30T10:39:19Z
+7c93a3360322b0a17fffa00367b2e871  lib/features/playback/presentation/playback_panel.dart
+fabf2897521eac7abdcd83483c04b057  lib/features/playback/presentation/mobile_player_controls.dart
+f60838c0a6745f8b00319ea22d17a781  test/features/playback/playback_panel_test.dart
+9cb57bd0f68683b30ecb6b4c1cab6db1  integration_test/windows_playback_test.dart
+STATUSCOUNT=0
