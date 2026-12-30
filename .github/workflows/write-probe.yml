@@ -1,0 +1,24 @@
+name: write probe
+
+on:
+  push:
+    branches: [ci-probe]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Try pushing a file from the workflow token
+        run: |
+          mkdir -p .probe
+          echo "write-ok $(date -u +%FT%TZ)" > .probe/result.txt
+          git config user.name "probe-bot"
+          git config user.email "probe-bot@users.noreply.github.com"
+          git add .probe/result.txt
+          git commit -m "chore: write probe"
+          git push origin HEAD:refs/heads/ci-probe-out
