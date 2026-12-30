@@ -33,11 +33,15 @@ jobs:
           base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py 2>>"$LOG"
           echo "DECODE_RC=$?" >> "$LOG"
           echo "SCRIPT_MD5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)" >> "$LOG"
-          ck ck1.txt
           echo "phase=fetch $(date -u +%FT%TZ)" >> "$LOG"
-          git remote add upstream https://github.com/CKopoer/BiliSail.git >> "$LOG" 2>&1
-          git fetch --depth=1 upstream master >> "$LOG" 2>&1
+          HDR=$(git config --get 'http.https://github.com/.extraheader')
+          echo "HDR_LEN=${#HDR}" >> "$LOG"
+          git config --unset-all 'http.https://github.com/.extraheader' >> "$LOG" 2>&1
+          echo "UNSET_RC=$?" >> "$LOG"
+          git fetch --depth=1 --no-tags https://github.com/CKopoer/BiliSail.git master >> "$LOG" 2>&1
           echo "FETCH_RC=$?" >> "$LOG"
+          if [ -n "$HDR" ]; then git config 'http.https://github.com/.extraheader' "$HDR" >> "$LOG" 2>&1; fi
+          echo "RESTORE_RC=$?" >> "$LOG"
           git reset --hard FETCH_HEAD >> "$LOG" 2>&1
           echo "RESET_RC=$? BASE=$(git rev-parse HEAD)" >> "$LOG"
           ck ck2.txt
