@@ -1,9 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'bili_theme.dart';
 import 'video_card_menu_sheet.dart';
 
-/// Compact overflow action for a card.
+/// Shared compact action button without the default 48px title-row footprint.
 class CardMenuButton extends StatelessWidget {
   const CardMenuButton({
     super.key,
@@ -14,14 +13,13 @@ class CardMenuButton extends StatelessWidget {
     required this.busy,
     required this.onFocusChange,
     required this.onPressed,
-    this.placeholder = false,
     this.tooltip,
   });
 
   final GlobalKey anchorKey;
   final Key buttonKey;
   final double cardWidth;
-  final bool visible, busy, placeholder;
+  final bool visible, busy;
   final ValueChanged<bool> onFocusChange;
   final VoidCallback? onPressed;
   final String? tooltip;
@@ -29,12 +27,11 @@ class CardMenuButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final (buttonSize, iconSize) = switch (cardWidth) {
-      < 180 => (18.0, 14.0),
-      < 240 => (20.0, 15.0),
-      _ => (22.0, 16.0),
+      < 180 => (20.0, 14.0),
+      < 240 => (24.0, 17.0),
+      _ => (28.0, 20.0),
     };
-    final size = Size(buttonSize, 24);
-    if (placeholder) return SizedBox.fromSize(size: size);
+    final size = Size.square(buttonSize);
     return Focus(
       skipTraversal: true,
       onFocusChange: onFocusChange,
@@ -108,7 +105,7 @@ Future<T?> showCardMenu<T>(
     context: context,
     positionBuilder: (_, _) => anchor.attached ? position() : initialPosition,
     constraints: const BoxConstraints(minWidth: 156, maxWidth: 240),
-    color: BiliSurfaces.of(context).popup,
+    color: Theme.of(context).colorScheme.surface,
     surfaceTintColor: Colors.transparent,
     elevation: 3,
     shape: RoundedRectangleBorder(

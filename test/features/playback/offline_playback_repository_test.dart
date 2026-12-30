@@ -7,7 +7,6 @@ import 'package:bilisail/domain/request_cancellation.dart';
 import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/downloads/domain/download_repository.dart';
 import 'package:bilisail/features/playback/data/offline_playback_repository.dart';
-import 'package:bilisail/features/playback/domain/comment_window.dart';
 import 'package:bilisail/features/playback/domain/content_playback.dart';
 import 'package:bilisail/features/playback/domain/playback_repository.dart';
 import 'package:bilisail/features/playback/domain/high_energy_trend.dart';
@@ -110,87 +109,6 @@ void main() {
       expect(network.calls, isEmpty);
     },
   );
-
-  test(
-    'offline playback exposes only the downloaded fallback quality',
-    () async {
-      downloads.task = downloads.task.copyWith(
-        video: (quality: 64, codec: VideoCodecPreference.h264),
-      );
-      final media = await repository.content.resolve(
-        const OfflinePlaybackTarget('task-1'),
-        quality: 80,
-        cancellation: RequestCancellation(),
-      );
-      expect(media.quality, 64);
-      expect(media.qualities, [64]);
-      expect(network.calls, isEmpty);
-    },
-  );
-
-  for (final output in DownloadOutput.values) {
-    test('offline ${output.name} plays the exact title-based paths', () async {
-      const stem = '测试视频 #100% 🎬';
-      downloads.task = _task(
-        directory.path,
-        output: output,
-        fileNames: DownloadFileNames.restore(stem),
-      );
-      final media = await repository.content.resolve(
-        const OfflinePlaybackTarget('task-1'),
-        quality: 80,
-        cancellation: RequestCancellation(),
-      );
-      final suffix = output.isMerged ? output.name : 'video.m4s';
-      expect(
-        media.video.urls.single,
-        File('${directory.path}/$stem.$suffix').uri,
-      );
-      if (output.isMerged) {
-        expect(media.audio, isNull);
-      } else {
-        expect(
-          media.audio?.urls.single,
-          File('${directory.path}/$stem.audio.m4s').uri,
-        );
-      }
-      expect(network.calls, isEmpty);
-    });
-  }
-
-  test('offline playback keeps dense segments up to the file budget', () async {
-    await _writeExtras(directory, {
-      'version': 1,
-      'comments': [
-        for (var i = 0; i < 7000; i++) _comment('dm-$i', i),
-        _comment('next', 360000),
-      ],
-      'subtitles': [],
-    });
-    await repository.content.resolve(
-      const OfflinePlaybackTarget('task-1'),
-      quality: 80,
-      cancellation: RequestCancellation(),
-    );
-    final first = await repository.comments(
-      '123',
-      1,
-      cancellation: RequestCancellation(),
-    );
-    expect(first, hasLength(7000));
-    expect(first.last.id, 'dm-6999');
-    final indexed = await CommentSegment.load(
-      repository,
-      '123',
-      1,
-      cancellation: RequestCancellation(),
-    );
-    expect(
-      indexed.between(Duration.zero, const Duration(minutes: 6)),
-      orderedEquals(first),
-    );
-    expect(network.calls, isEmpty);
-  });
 
   test(
     'offline extras serve segmented comments and subtitle cues locally',
@@ -445,12 +363,10 @@ Future<void> _writeExtras(Directory directory, Map<String, Object?> body) =>
 DownloadTask _task(
   String directory, {
   DownloadOutput output = DownloadOutput.separate,
-  DownloadFileNames fileNames = DownloadFileNames.legacy,
 }) {
   final now = DateTime(2026, 10, 7);
   return DownloadTask(
     id: 'task-1',
-    fileNames: fileNames,
     scope: 'account-a',
     directory: directory,
     item: DownloadItem(
@@ -475,13 +391,11 @@ DownloadTask _task(
     status: DownloadStatus.completed,
     createdAt: now,
     updatedAt: now,
-    tracks: [
+    tracks: const [
       DownloadTrackProgress(
         kind: DownloadTrackKind.video,
         identity: 'v',
-        fileName: output.isMerged
-            ? 'video.m4s'
-            : fileNames.track(DownloadTrackKind.video),
+        fileName: 'video.m4s',
         codec: 'avc1',
         bandwidth: 1000,
         bytes: 4,
@@ -491,9 +405,7 @@ DownloadTask _task(
       DownloadTrackProgress(
         kind: DownloadTrackKind.audio,
         identity: 'a',
-        fileName: output.isMerged
-            ? 'audio.m4s'
-            : fileNames.track(DownloadTrackKind.audio),
+        fileName: 'audio.m4s',
         codec: 'mp4a',
         bandwidth: 100,
         bytes: 4,

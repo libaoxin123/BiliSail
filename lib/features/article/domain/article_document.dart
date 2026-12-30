@@ -59,12 +59,10 @@ final class ArticleDocument {
   final int? commentCount;
   final bool commentForbidden;
 
-  // An opus can also represent an album or a regular dynamic.
-  String? get cvId => commentTarget?.type == CommentTargetType.article
+  String? get statsCvId =>
+      stats == null && commentTarget?.type == CommentTargetType.article
       ? commentTarget?.oid
       : null;
-
-  String? get statsCvId => stats == null ? cvId : null;
 
   DynamicPost? actionPost(ArticleStats? actions) {
     final id = dynamicId;

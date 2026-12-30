@@ -54,7 +54,6 @@ final class ApiCommentsRepository
     decorationFanColor: v.decorationFanColor,
     emotes: v.emotes,
     linkTitles: v.linkTitles,
-    hasGoodsLink: v.hasGoodsLink,
     mentionedUsers: Map.unmodifiable({
       for (final entry in v.mentionedUsers.entries)
         entry.key: ?UserId.tryParse(entry.value),
@@ -97,16 +96,6 @@ final class ApiCommentsRepository
         ),
         cancellation: cancellation,
       );
-  static ApiCommentSort _sort(CommentSort sort) => switch (sort) {
-    CommentSort.hot => ApiCommentSort.hot,
-    CommentSort.latest => ApiCommentSort.latest,
-    CommentSort.earliest => throw ArgumentError.value(
-      sort,
-      'sort',
-      'Oldest-first order is only available for replies',
-    ),
-  };
-
   @override
   Future<CommentPage> load(
     String oid,
@@ -120,14 +109,18 @@ final class ApiCommentsRepository
           ? await api.getVideoCommentsByCursor(
               oid,
               cursor: cursor,
-              sort: _sort(sort),
+              sort: sort == CommentSort.hot
+                  ? ApiCommentSort.hot
+                  : ApiCommentSort.latest,
               context: ctx,
             )
           : await api.getVideoComments(
               oid,
               commentType: type.value,
               page: page,
-              sort: _sort(sort),
+              sort: sort == CommentSort.hot
+                  ? ApiCommentSort.hot
+                  : ApiCommentSort.latest,
               context: ctx,
             ),
     ),
@@ -136,30 +129,18 @@ final class ApiCommentsRepository
   @override
   Future<CommentPage> replies(
     String oid,
-    CommentEntry thread,
+    String rootId,
     int page,
-    RequestCancellation cancellation, {
-    required CommentSort? sort,
-    String? cursor,
-  }) => requests.run(
+    RequestCancellation cancellation,
+  ) => requests.run(
     (ctx) async => _page(
-      sort == null || sort == CommentSort.earliest
-          ? await api.getVideoReplies(
-              oid,
-              thread.id,
-              page: page,
-              commentType: type.value,
-              context: ctx,
-            )
-          : await api.getVideoRepliesByCursor(
-              oid,
-              thread.id,
-              replyCount: thread.replyCount,
-              sort: _sort(sort),
-              cursor: cursor,
-              commentType: type.value,
-              context: ctx,
-            ),
+      await api.getVideoReplies(
+        oid,
+        rootId,
+        page: page,
+        commentType: type.value,
+        context: ctx,
+      ),
     ),
     cancellation: cancellation,
   );

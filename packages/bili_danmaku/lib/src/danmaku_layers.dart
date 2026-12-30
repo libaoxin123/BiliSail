@@ -113,8 +113,10 @@ final class DanmakuPaintLayers {
   }
 
   void clear() {
-    beginFrame();
-    endFrame();
+    _scrolling.clear();
+    _fixed.clear();
+    _scrollingRevision++;
+    _fixedRevision++;
   }
 }
 

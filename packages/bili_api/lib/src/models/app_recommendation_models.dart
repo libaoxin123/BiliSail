@@ -13,6 +13,18 @@ enum ApiAppRecommendationLoadReason {
   bool get pull => this != loadMore;
 }
 
+enum ApiAppFeedbackKind { dislike, feedback }
+
+final class ApiAppFeedbackReason {
+  const ApiAppFeedbackReason({
+    required this.id,
+    required this.name,
+    required this.kind,
+  });
+  final String id, name;
+  final ApiAppFeedbackKind kind;
+}
+
 final class ApiAppRecommendation {
   const ApiAppRecommendation({
     required this.video,
@@ -21,24 +33,13 @@ final class ApiAppRecommendation {
     required this.cardGoto,
     required this.param,
     this.navigationUri,
-    this.liveRoomId,
     this.trackId,
-    this.responsePosition,
-    this.cardTrackId,
-    this.reportFields = const {},
-    this.clickTrackId,
-    this.goto,
-    this.cardType,
   });
   final ApiVideoSummary video;
   final String? aid;
   final String cardGoto, param;
   final Uri? navigationUri;
-  final String? liveRoomId;
-  final String? trackId, goto, cardType, cardTrackId, clickTrackId;
-  final int? responsePosition;
-
-  final Map<String, String> reportFields;
+  final String? trackId;
   final List<ApiAppFeedbackReason> reasons;
 }
 

@@ -9,11 +9,8 @@ import 'package:bilisail/features/live/application/live_controller.dart';
 import 'package:bilisail/features/live/domain/live_chat_repository.dart';
 import 'package:bilisail/features/live/domain/live_repository.dart';
 import 'package:bilisail/features/live/domain/live_room.dart';
-import 'package:bilisail/features/settings/application/settings_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../support/memory_settings_repository.dart';
 
 const requested = RoomId('12'), canonical = RoomId('12345');
 var now = DateTime.utc(2026, 10, 5, 12);
@@ -38,9 +35,6 @@ void main() {
     auth = _Auth();
     container = ProviderContainer(
       overrides: [
-        settingsRepositoryProvider.overrideWithValue(
-          MemorySettingsRepository(),
-        ),
         liveRepositoryProvider.overrideWithValue(repository),
         liveChatRepositoryProvider.overrideWithValue(repository),
         authRepositoryProvider.overrideWithValue(auth),
@@ -59,36 +53,6 @@ void main() {
     await auth.events.close();
   });
   LiveState state() => container.read(liveControllerProvider(requested));
-
-  test(
-    'small chat packets trim after merging and preserve old snapshots',
-    () async {
-      final first = chat('0', text: 'item 0');
-      expect(first.deduplicationKey, same(first.deduplicationKey));
-      repository.events.add([
-        LiveChatReceived(first),
-        for (var i = 1; i < 500; i++)
-          LiveChatReceived(chat('$i', text: 'item $i')),
-      ]);
-      final old = state().messages;
-      repository.events.add([
-        LiveChatReceived(chat('500', text: 'item 500')),
-        LiveChatReceived(chat('0-edited', text: 'item 0')),
-      ]);
-      expect(state().messages.first.id, '1');
-      expect(state().messages.last.id, '500');
-      for (var i = 501; i <= 520; i++) {
-        repository.events.add([LiveChatReceived(chat('$i', text: 'item $i'))]);
-      }
-      expect(state().messages, hasLength(500));
-      expect(state().messages.first, same(old[21]));
-      expect(old.first, same(first));
-      expect(old.last.id, '499');
-      await controller.load();
-      repository.events.add([LiveChatReceived(first)]);
-      expect(state().messages.single, same(first));
-    },
-  );
 
   test(
     'ignored and unchanged events publish nothing and retain both windows',
@@ -172,65 +136,6 @@ void main() {
     expect(repository.cancellation?.isCancelled, true);
     expect(state().messages, same(previous.messages));
     expect(state().superChats, same(previous.superChats));
-  });
-
-  test(
-    'retained SC survives reactivation and refresh but respects deletions',
-    () async {
-      final settings = container.read(settingsControllerProvider.notifier);
-      await settings.setKeepLiveSuperChats(true);
-      final first = sc('first'), second = sc('second');
-      repository.events.add([LiveSuperChatReceived(first)]);
-      now = now.add(const Duration(minutes: 2));
-      repository.events.add([LiveSuperChatReceived(second)]);
-      controller.setActive(false);
-      controller.setActive(true);
-      await Future<void>.delayed(Duration.zero);
-      await controller.load();
-      expect(state().superChats.map((m) => m.id), ['first', 'second']);
-
-      final pending = Completer<List<LiveSuperChatMessage>>();
-      repository.pendingSc = pending;
-      final refresh = controller.refreshSuperChats();
-      repository.events.add([
-        LiveSuperChatDeleted(['first']),
-        LiveSuperChatReceived(sc('recent')),
-      ]);
-      pending.complete([first, second]);
-      await refresh;
-      expect(state().superChats.map((m) => m.id), ['second', 'recent']);
-      await settings.setKeepLiveSuperChats(false);
-      expect(state().superChats.single.id, 'recent');
-    },
-  );
-
-  test('retained SC merges snapshots by ID and evicts oldest first', () async {
-    await container
-        .read(settingsControllerProvider.notifier)
-        .setKeepLiveSuperChats(true);
-    repository.events.add([
-      for (var i = 0; i < 100; i++) LiveSuperChatReceived(sc('$i')),
-    ]);
-    now = now.add(const Duration(minutes: 2));
-    repository.pendingSc = Completer<List<LiveSuperChatMessage>>()
-      ..complete([sc('1'), sc('100')]);
-    await controller.refreshSuperChats();
-    expect(state().superChats, hasLength(100));
-    expect(state().superChats.first.id, '1');
-    expect(state().superChats.last.id, '100');
-    repository.events.add([LiveSuperChatReceived(sc('101'))]);
-    expect(state().superChats, hasLength(100));
-    expect(state().superChats.first.id, '2');
-    expect(state().superChats.last.id, '101');
-
-    final pending = Completer<List<LiveSuperChatMessage>>();
-    repository.pendingSc = pending;
-    final refresh = controller.refreshSuperChats();
-    repository.events.add([LiveSuperChatReceived(sc('latest'))]);
-    pending.complete(List.generate(100, (i) => sc('snapshot-$i')));
-    await refresh;
-    expect(state().superChats, hasLength(100));
-    expect(state().superChats.last.id, 'latest');
   });
 
   testWidgets('unchanged expiry keeps its timer and earlier SC reschedules it', (
@@ -513,10 +418,6 @@ void main() {
   test(
     'hidden and old epoch events never mutate chat or publish danmaku',
     () async {
-      await container
-          .read(settingsControllerProvider.notifier)
-          .setKeepLiveSuperChats(true);
-      repository.events.add([LiveSuperChatReceived(sc('previous-account'))]);
       final screen = <LiveChatMessage>[];
       final sub = controller.receivedDanmaku.listen(screen.addAll);
       controller.setActive(false);
@@ -529,11 +430,9 @@ void main() {
       repository.events.add([LiveChatReceived(chat('old'))]);
       expect(screen, isEmpty);
       expect(state().messages, isEmpty);
-      expect(state().superChats.single.id, 'previous-account');
       auth.events.add(const AuthState(status: AuthStatus.signedIn));
       await Future<void>.delayed(Duration.zero);
       expect(state().messages, isEmpty);
-      expect(state().superChats, isEmpty);
       await sub.cancel();
     },
   );

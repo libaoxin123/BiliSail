@@ -1,12 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../features/live/domain/live_room.dart';
-import '../../core/presentation/television_scope.dart';
-import 'television_browse_card.dart';
 import 'catalog_card_cover.dart';
 import 'highlighted_text.dart';
 import 'live_card_cover.dart';
-import 'responsive_layout_scope.dart';
 import 'scroll_aware_hover_region.dart';
 import 'video_card.dart' show compactCountLabel;
 import 'workspace_link.dart';
@@ -59,8 +56,7 @@ final class _LiveRoomTileState extends State<LiveRoomTile> {
       ),
     );
     void openRoom() => _open(widget.onOpen);
-    final tv = TelevisionScope.active(context);
-    final card = ScrollAwareHoverRegion(
+    return ScrollAwareHoverRegion(
       onHover: (hovered) => setState(() => _hovered = hovered),
       child: Material(
         color: Colors.transparent,
@@ -72,10 +68,10 @@ final class _LiveRoomTileState extends State<LiveRoomTile> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               AspectRatio(
-                aspectRatio: CardCoverScope.ratioOf(context).aspectRatio,
+                aspectRatio: 16 / 9,
                 child: LiveCardCover(
                   roomId: widget.roomId,
-                  hovered: !tv && _hovered,
+                  hovered: _hovered,
                   previewEnabled: widget.isLive != false,
                   child: CatalogCardCover(
                     url: widget.coverUrl,
@@ -114,14 +110,6 @@ final class _LiveRoomTileState extends State<LiveRoomTile> {
           ),
         ),
       ),
-    );
-    if (!tv) return card;
-    return TelevisionBrowseCard(
-      identity: widget.roomId,
-      label: '${widget.title}，${widget.author}',
-      onOpen: openRoom,
-      onAuthor: openAuthor,
-      child: card,
     );
   }
 }

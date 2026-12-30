@@ -5,7 +5,6 @@ import 'dart:typed_data';
 import 'package:bili_api/bili_api.dart';
 import 'package:bilisail/core/network/api_requests.dart';
 import 'package:bilisail/domain/app_failure.dart';
-import 'package:bilisail/domain/recommendation_source.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
 import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/feed/data/api_feed_repository.dart';
@@ -67,21 +66,6 @@ void main() {
       expect(transport.posts, 1);
     },
   );
-  for (final mode in WatchLaterClear.values) {
-    test('cleanup maps $mode to the scoped watch-later form', () async {
-      await home.clearWatchLater(
-        mode,
-        scope: scope,
-        cancellation: RequestCancellation(),
-      );
-      expect(transport.uri?.path, '/x/v2/history/toview/clear');
-      expect(transport.fields, {
-        'csrf': 'fixture-csrf',
-        if (mode == WatchLaterClear.watched) 'clean_type': '2',
-      });
-      expect(transport.posts, 1);
-    });
-  }
   test('feed repository carries Web recommendation context through the write boundary', () async {
     await feed.rejectRecommendation(
       _feedback,
@@ -107,34 +91,7 @@ void main() {
     },
   );
   test(
-    'desktop uploader feedback and undo preserve MID and send reason 4',
-    () async {
-      final feedback = const RecommendationFeedback(
-        aid: '42',
-        goto: 'av',
-        trackId: 'desktop-track',
-        ownerMid: '7',
-        source: RecommendationSource.desktop,
-      ).selectUploader()!;
-      await feed.rejectRecommendation(
-        feedback,
-        cancellation: RequestCancellation(),
-      );
-      expect(transport.uri?.path, '/x/web-interface/feedback/dislike');
-      expect(transport.fields['mid'], '7');
-      expect(transport.fields['reason_id'], '4');
-      final original = transport.fields;
-      await feed.undoRecommendationFeedback(
-        feedback,
-        cancellation: RequestCancellation(),
-      );
-      expect(transport.uri?.path, '/x/web-interface/feedback/dislike/cancel');
-      expect(transport.fields, original);
-      expect(transport.posts, 2);
-    },
-  );
-  test(
-    'unknown transport outcomes stay unknown for card mutations and cleanup',
+    'unknown transport outcomes stay unknown for both card mutations',
     () async {
       transport.failure = const ApiFailure(
         ApiFailureCategory.network,
@@ -143,14 +100,6 @@ void main() {
       await expectLater(
         home.removeWatchLater(
           _entry,
-          scope: scope,
-          cancellation: RequestCancellation(),
-        ),
-        throwsA(isA<UnknownWriteOutcome>()),
-      );
-      await expectLater(
-        home.clearWatchLater(
-          WatchLaterClear.watched,
           scope: scope,
           cancellation: RequestCancellation(),
         ),
@@ -170,7 +119,7 @@ void main() {
         ),
         throwsA(isA<UnknownWriteOutcome>()),
       );
-      expect(transport.posts, 4);
+      expect(transport.posts, 3);
     },
   );
   test('account transition cancels late deletion instead of classifying it as unknown', () async {

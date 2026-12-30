@@ -1,9 +1,6 @@
 import 'dart:async';
 import 'dart:math' as math;
 
-import '../android_audio_output.dart';
-import '../playback_cache_limits.dart';
-import 'cache_underrun_monitor.dart';
 import 'native_readiness.dart';
 import 'playback_backend.dart';
 import 'playback_startup.dart';
@@ -20,14 +17,9 @@ class SharedPlayerEngine
         PlayerEngine,
         VideoOutputSource,
         AudioGainControl,
-        PlaybackCacheControl,
-        PlaybackRouteControl,
-        AndroidAudioOutputControl,
-        PlaybackPresentationControl,
         PlayerInformationSource {
   SharedPlayerEngine({
     required this.createBackend,
-    this.createSourceBackend,
     this.schemes = const {'http', 'https', 'file'},
     this.onDiagnostic,
     this.seekCoalescingDelay = Duration.zero,
@@ -37,8 +29,6 @@ class SharedPlayerEngine
   }
 
   final FutureOr<PlaybackBackend> Function() createBackend;
-  final Future<PlaybackBackend?> Function(ValidatedSource, PlaybackOperation)?
-  createSourceBackend;
   final Set<String> schemes;
   final void Function(PlayerDiagnosticEvent)? onDiagnostic;
   final Duration seekCoalescingDelay;
@@ -46,11 +36,6 @@ class SharedPlayerEngine
   final _snapshots = StreamController<PlaybackSnapshot>.broadcast(sync: true);
   final _failures = StreamController<PlayerFailure>.broadcast(sync: true);
   Timer? _networkRetry;
-  Timer? _audioCheck;
-  bool _audioReadWarning = false;
-  CacheUnderrunMonitor? _underruns;
-  bool _canMonitorUnderruns = false;
-  Duration? _rejectedBufferEnd;
   final _networkClock = Stopwatch()..start();
   Duration? _lastNetworkError;
   PlaybackBackend? _backend;
@@ -66,7 +51,6 @@ class SharedPlayerEngine
   Future<void>? _releaseBarrier;
   Future<PlayerFailure>? _failing;
   PlaybackOperation? _openOperation, _playOperation, _seekOperation;
-  PlaybackOperation? _presentationOperation;
   PlaybackOperation? _nativeSeekOperation;
   int _generation = 0,
       _seekRevision = 0,
@@ -75,7 +59,6 @@ class SharedPlayerEngine
   bool _disposed = false, _opening = false;
   bool _waitingForPair = false, _backendBuffering = false;
   bool _requiresAudio = false, _requiresVideo = false, _audioConfirmed = false;
-  bool _presentationConfirmed = false;
   bool _live = false, _preview = false;
   bool _liveLoadAccepted = false;
   double _gainDb = 0;
@@ -95,26 +78,8 @@ class SharedPlayerEngine
   @override
   PlaybackSnapshot get currentSnapshot => _snapshot;
   @override
-  PlayerCapabilities get capabilities => PlayerCapabilities(
-    externalAudio: true,
-    externalAudioHeaders: true,
-    canReuseBackend: _canReuseBackend,
-  );
-
-  bool get _canReuseBackend =>
-      !_disposed &&
-      !_opening &&
-      !_seeking &&
-      _failing == null &&
-      _releaseBarrier == null &&
-      _backend is ReusablePlaybackBackend &&
-      const {
-        PlaybackPhase.ready,
-        PlaybackPhase.playing,
-        PlaybackPhase.paused,
-        PlaybackPhase.buffering,
-        PlaybackPhase.ended,
-      }.contains(_snapshot.phase);
+  PlayerCapabilities get capabilities =>
+      const PlayerCapabilities(externalAudio: true, externalAudioHeaders: true);
 
   bool _current(int generation, [PlaybackBackend? backend]) =>
       !_disposed &&
@@ -206,7 +171,6 @@ class SharedPlayerEngine
     int generation,
     Future<void> Function(PlaybackBackend) work, {
     bool Function()? allowed,
-    String? nonFatalErrorMessage,
   }) {
     final source = _openOperation;
     final next = _controls.then((_) async {
@@ -227,13 +191,6 @@ class SharedPlayerEngine
         return;
       } on Object catch (error) {
         if (!_current(generation, backend)) return;
-        if (nonFatalErrorMessage != null) {
-          throw PlayerFailure(
-            PlayerFailureKind.nativePlayback,
-            nonFatalErrorMessage,
-            generation,
-          );
-        }
         if (_opening) rethrow;
         throw await _fail(
           error is PlayerFailure
@@ -267,14 +224,10 @@ class SharedPlayerEngine
     _openOperation?.cancel();
     _playOperation?.cancel();
     _seekOperation?.cancel();
-    _presentationOperation?.cancel();
     _seekRetirement = Future.value();
     _pendingSeek?.complete();
     _pendingSeek = null;
     _cancelNetworkRetry();
-    _underruns = null;
-    _canMonitorUnderruns = false;
-    _rejectedBufferEnd = null;
     if (!retainPresentation) {
       _output.clearRetainedFrame();
       if (!keepBackend) _interrupt(_backend);
@@ -329,7 +282,19 @@ class SharedPlayerEngine
       );
     }
     final previous = _snapshot;
-    final reuseCandidate = _canReuseBackend;
+    final reuseCandidate =
+        !_opening &&
+        !_seeking &&
+        _failing == null &&
+        _releaseBarrier == null &&
+        _backend is ReusablePlaybackBackend &&
+        const {
+          PlaybackPhase.ready,
+          PlaybackPhase.playing,
+          PlaybackPhase.paused,
+          PlaybackPhase.buffering,
+          PlaybackPhase.ended,
+        }.contains(previous.phase);
     _invalidate(
       retainPresentation: options.retainPresentation,
       keepBackend: reuseCandidate,
@@ -398,7 +363,6 @@ class SharedPlayerEngine
         _live = plan.live;
         _preview = source is DashVideoSource;
         _audioConfirmed = false;
-        _presentationConfirmed = false;
         await _subscription?.cancel();
         _subscription = null;
         final existing = _backend;
@@ -412,15 +376,7 @@ class SharedPlayerEngine
           await _release();
           operation.check();
           final creating = _allocation =
-              Future<PlaybackBackend>.sync(() async {
-                final preferred = await createSourceBackend?.call(
-                  plan,
-                  operation,
-                );
-                if (preferred != null) return preferred;
-                operation.check();
-                return createBackend();
-              }).then((value) {
+              Future<PlaybackBackend>.sync(createBackend).then((value) {
                 _backend = value;
                 return value;
               });
@@ -428,11 +384,6 @@ class SharedPlayerEngine
           _allocation = null;
         }
         final backend = _backend!;
-        _canMonitorUnderruns =
-            !_preview &&
-            !options.preload &&
-            const {'http', 'https'}.contains(plan.media.uri.scheme);
-        if (options.hasNetworkAlternative) _monitorUnderruns();
         _output.bind(backend.videoOutput);
         _subscription = backend.events.listen(
           (event) => _event(event, generation, backend),
@@ -475,8 +426,7 @@ class SharedPlayerEngine
           await _control(generation, (b) => b.setRate(_snapshot.rate));
         }
         Future<void> confirmReady() async {
-          final preload = !plan.live && options.preload && !options.play;
-          if ((_snapshot.desiredPlaying || preload) &&
+          if (_snapshot.desiredPlaying &&
               _pendingSeek == null &&
               _requiresAudio &&
               !_audioConfirmed) {
@@ -492,8 +442,8 @@ class SharedPlayerEngine
               operation.check();
             }
           }
-          if (_requiresVideo && (!preload || _snapshot.desiredPlaying)) {
-            await _confirmPresentation(backend, operation);
+          if (_requiresVideo) {
+            await operation.wait(backend.confirmPresentation(operation));
           }
         }
 
@@ -548,7 +498,6 @@ class SharedPlayerEngine
         if (!_current(generation, backend)) return;
         _publish(_snapshot.copyWith(phase: _phase()));
         if (!_current(generation, backend)) return;
-        _checkRejectedRead(generation, backend);
         _diagnose(PlayerDiagnosticKind.openReady);
       } on SourceSuperseded {
         // The queued lifecycle operation owns release; don't dispose a newer source.
@@ -599,18 +548,6 @@ class SharedPlayerEngine
 
   void _event(BackendEvent event, int generation, PlaybackBackend backend) {
     if (!_current(generation, backend)) return;
-    // A ranged read can be rejected well before the last cached frame plays.
-    // Remember it through pause and cached playback, but not a real refill.
-    if (!_live &&
-        event.kind == BackendEventKind.networkError &&
-        event.failureKind == PlayerFailureKind.networkRejected) {
-      _rejectedBufferEnd = backend.buffered ?? _snapshot.buffered;
-    } else if (event.kind == BackendEventKind.sample &&
-        event.buffered != null &&
-        _rejectedBufferEnd != null &&
-        event.buffered! > _rejectedBufferEnd!) {
-      _rejectedBufferEnd = null;
-    }
     if (_opening &&
         _liveLoadAccepted &&
         (event.kind == BackendEventKind.ended ||
@@ -659,11 +596,6 @@ class SharedPlayerEngine
     }
     switch (event.kind) {
       case BackendEventKind.sample:
-        if (_snapshot.phase == PlaybackPhase.playing &&
-            event.position != null &&
-            event.position! > _snapshot.position) {
-          _underruns?.advanced();
-        }
         _publish(
           _timeline(
             position: event.position,
@@ -674,10 +606,6 @@ class SharedPlayerEngine
         );
       case BackendEventKind.buffering:
         _backendBuffering = event.value ?? false;
-        if (_backendBuffering) _stopAudioCheck();
-        _underruns?.bufferingChanged(
-          _backendBuffering && _snapshot.desiredPlaying,
-        );
         _publish(
           _snapshot.copyWith(
             isBuffering: event.value ?? false,
@@ -688,8 +616,6 @@ class SharedPlayerEngine
                 : PlaybackPhase.playing,
           ),
         );
-        _checkRejectedRead(generation, backend);
-        if (!_backendBuffering) _checkAudio(generation, backend);
       case BackendEventKind.playing:
         // Native state is evidence, never a new user intent. A delayed play
         // callback cannot revoke pause or resurrect a terminal source.
@@ -697,9 +623,6 @@ class SharedPlayerEngine
           unawaited(_control(generation, (b) => b.pauseAndWait()));
         }
       case BackendEventKind.ended:
-        _stopAudioCheck();
-        _audioReadWarning = false;
-        _underruns?.reset();
         if (_live && _snapshot.desiredPlaying && _networkRetry != null) {
           // A completed callback can beat the pending SDK network-error timer.
           unawaited(_fail(PlayerFailureKind.liveReadTerminated));
@@ -738,239 +661,61 @@ class SharedPlayerEngine
           ),
         );
       case BackendEventKind.networkError:
-        if (_rejectedBufferEnd == null || _backendBuffering) {
-          _checkNetwork(generation, backend);
-        }
-      case BackendEventKind.audioReadWarning:
-        if (_requiresAudio && _requiresVideo && !_live && !_confirmingAudio) {
-          _audioReadWarning = true;
-          _checkAudio(generation, backend);
-        }
-      case BackendEventKind.failure:
-        // A matching network error can be followed immediately by END_FILE.
-        // An active live reader can terminate with either EOF or a native
-        // error. Both must reach the same bounded live recovery decision.
-        var kind = event.failureKind;
-        if (kind == PlayerFailureKind.nativePlayback && _networkRetry != null) {
-          if (_live) {
-            kind = PlayerFailureKind.liveReadTerminated;
-          } else if (_starvedForNetwork(backend)) {
-            kind = PlayerFailureKind.networkOpen;
-          }
-        }
-        unawaited(_fail(kind));
-    }
-  }
-
-  void _checkRejectedRead(int generation, PlaybackBackend backend) {
-    if (_rejectedBufferEnd != null &&
-        _backendBuffering &&
-        _current(generation, backend)) {
-      _checkNetwork(generation, backend);
-    }
-  }
-
-  void _stopAudioCheck() {
-    _audioCheck?.cancel();
-    _audioCheck = null;
-  }
-
-  // A full EDL video queue can release mpv's cache pause with the audio
-  // reader already at EOF. Only probe after an instance-local warning.
-  void _checkAudio(int generation, PlaybackBackend backend) {
-    if (!_audioReadWarning ||
-        _audioCheck != null ||
-        backend is! NativeCacheReader ||
-        !_current(generation, backend) ||
-        _seeking ||
-        _failing != null ||
-        _snapshot.phase != PlaybackPhase.playing ||
-        !_snapshot.desiredPlaying) {
-      return;
-    }
-    final resume = _snapshot.position;
-    final reader = backend as NativeCacheReader;
-    int? lastPosition, lastAudio;
-    var sampling = false;
-    _audioCheck = Timer.periodic(const Duration(milliseconds: 250), (
-      timer,
-    ) async {
-      if (sampling) return;
-      sampling = true;
-      final state = await reader.sampleCache();
-      sampling = false;
-      if (!identical(timer, _audioCheck)) return;
-      final previous = lastPosition;
-      final position = state?.nativePositionMs;
-      final audio = state?.audioPositionMs;
-      final emptyAudio =
-          state != null &&
-          state.coreIdle == false &&
-          state.pausedForCache == false &&
-          state.cacheReading == false &&
-          state.audioCacheDurationMs == 0 &&
-          (state.videoCacheDurationMs ?? 0) > 0 &&
-          position != null &&
-          // DASH tracks can legitimately end at slightly different times.
-          _snapshot.duration.inMilliseconds - position > 2000;
-      // Neither a missing property nor an isolated corrupt packet is enough.
-      // Require the timeline to advance without any new audio on two reads.
-      final lost =
-          emptyAudio &&
-          previous != null &&
-          position > previous &&
-          audio == lastAudio;
-      // The first sample may coincide with a refill or an unfinished read.
-      // Break the streak on inconclusive data and never extend the window.
-      final refilled = (state?.audioCacheDurationMs ?? 0) > 0;
-      final advancing = previous != null && audio != null && audio != lastAudio;
-      if (!lost && !refilled && !advancing && timer.tick < 4) {
-        lastPosition = emptyAudio ? position : null;
-        lastAudio = audio;
-        return;
-      }
-      _stopAudioCheck();
-      _audioReadWarning = false;
-      if (!lost) return;
-      onDiagnostic?.call(
-        PlayerDiagnosticEvent(
-          kind: PlayerDiagnosticKind.playbackStalled,
-          snapshot: _snapshot,
-          nativeState: state,
-          failureKind: PlayerFailureKind.networkRead,
-          stallReason: PlaybackStallReason.audioClock,
-        ),
-      );
-      if (_current(generation, backend) &&
-          !_seeking &&
-          _snapshot.desiredPlaying) {
-        // Replay the brief observation interval so no dialogue is skipped.
-        unawaited(_fail(PlayerFailureKind.networkRead, resumePosition: resume));
-      }
-    });
-  }
-
-  void _checkNetwork(int generation, PlaybackBackend backend) {
-    if (!_snapshot.desiredPlaying || _networkRetry != null) return;
-    final now = _networkClock.elapsed;
-    final last = _lastNetworkError;
-    final rejected = _rejectedBufferEnd != null;
-    if (!rejected &&
-        !_live &&
-        last != null &&
-        now - last < const Duration(seconds: 10)) {
-      return;
-    }
-    _lastNetworkError = now;
-    final errorPosition = _snapshot.position;
-    final liveCachePause =
-        _live && _backendBuffering && backend.pausedForCache == true;
-    _networkRetry = Timer(const Duration(seconds: 3), () {
-      _networkRetry = null;
-      if (!_current(generation, backend) ||
-          _terminal ||
-          _seeking ||
-          (rejected && _rejectedBufferEnd == null) ||
-          !_snapshot.desiredPlaying) {
-        return;
-      }
-      if (liveCachePause &&
-          !_backendBuffering &&
-          _snapshot.position > errorPosition &&
-          backend.pausedForCache == false) {
-        return;
-      }
-      if (_live || _starvedForNetwork(backend)) {
-        unawaited(_fail(PlayerFailureKind.networkRead));
-      }
-    });
-  }
-
-  void _cancelNetworkRetry({bool keepAudioWarning = false}) {
-    _stopAudioCheck();
-    if (!keepAudioWarning) _audioReadWarning = false;
-    _underruns?.reset();
-    _networkRetry?.cancel();
-    _networkRetry = null;
-  }
-
-  @override
-  void confirmNetworkRecovery({required bool hasNetworkAlternative}) {
-    if (_live || _terminal || _disposed) return;
-    _lastNetworkError = null;
-    if (hasNetworkAlternative) _monitorUnderruns();
-  }
-
-  void _monitorUnderruns() {
-    final backend = _backend;
-    if (!_canMonitorUnderruns ||
-        backend is! NativeCacheReader ||
-        _underruns != null) {
-      return;
-    }
-    final generation = _generation;
-    _underruns = CacheUnderrunMonitor(
-      live: _live,
-      sample: (backend as NativeCacheReader).sampleCache,
-      snapshot: () => _snapshot,
-      now: () => _networkClock.elapsed,
-      onUnderrun: (state) {
-        if (!_current(generation, backend) || _seeking || _terminal) {
+        if (!_snapshot.desiredPlaying || _networkRetry != null) return;
+        final now = _networkClock.elapsed;
+        final last = _lastNetworkError;
+        if (!_live &&
+            last != null &&
+            now - last < const Duration(seconds: 10)) {
           return;
         }
-        onDiagnostic?.call(
-          PlayerDiagnosticEvent(
-            kind: PlayerDiagnosticKind.playbackStalled,
-            snapshot: _snapshot,
-            nativeState: state,
-            failureKind: PlayerFailureKind.cacheUnderrun,
-            stallReason: PlaybackStallReason.repeatedCacheUnderrun,
+        _lastNetworkError = now;
+        _networkRetry = Timer(const Duration(seconds: 3), () {
+          _networkRetry = null;
+          if (!_current(generation, backend) ||
+              _terminal ||
+              _seeking ||
+              !_snapshot.desiredPlaying) {
+            return;
+          }
+          // The UI timeline clamps the cached endpoint to position. Only the
+          // raw SDK endpoint can indicate zero buffered seconds.
+          if (_live ||
+              (_backendBuffering && backend.buffered?.inSeconds == 0)) {
+            unawaited(_fail(PlayerFailureKind.networkRead));
+          }
+        });
+      case BackendEventKind.failure:
+        // A matching network error can be followed immediately by END_FILE.
+        // The open has terminated, so there is no reader left to wait on.
+        final networkEnded =
+            _networkRetry != null &&
+            (_live || (_backendBuffering && backend.buffered?.inSeconds == 0));
+        unawaited(
+          _fail(
+            networkEnded &&
+                    event.failureKind == PlayerFailureKind.nativePlayback
+                ? PlayerFailureKind.networkOpen
+                : event.failureKind,
           ),
         );
-        if (_current(generation, backend) &&
-            !_seeking &&
-            _snapshot.desiredPlaying) {
-          unawaited(_fail(PlayerFailureKind.cacheUnderrun));
-        }
-      },
-    );
+    }
   }
 
-  @override
-  void disableCacheUnderrunRecovery() {
-    _underruns?.reset();
-    _underruns = null;
-  }
-
-  bool _starvedForNetwork(PlaybackBackend backend) {
-    if (!_backendBuffering) return false;
-    if (backend.pausedForCache case final paused?) return paused;
-    // The SDK reports an absolute endpoint, including at a resumed position.
-    final end = backend.buffered;
-    return end != null && end - _snapshot.position < const Duration(seconds: 1);
+  void _cancelNetworkRetry() {
+    _networkRetry?.cancel();
+    _networkRetry = null;
   }
 
   Future<PlayerFailure> _fail(
     PlayerFailureKind kind, {
     bool interruptNative = false,
-    Duration? resumePosition,
   }) {
     if (_failing case final failing?) return failing;
-    if (_rejectedBufferEnd != null &&
-        const {
-          PlayerFailureKind.networkOpen,
-          PlayerFailureKind.networkRead,
-          PlayerFailureKind.cacheUnderrun,
-          PlayerFailureKind.videoInterrupted,
-          PlayerFailureKind.nativePlayback,
-        }.contains(kind)) {
-      kind = PlayerFailureKind.networkRejected;
-    }
     final generation = _generation;
     final backend = _backend;
     final failure = PlayerFailure(kind, switch (kind) {
       PlayerFailureKind.unsupportedVideoColor => '当前播放后端无法正确显示此视频色彩',
-      PlayerFailureKind.audioOutput => '无法初始化音频输出，请检查系统声音输出设备后重试',
       PlayerFailureKind.videoInterrupted => '视频加载中断，已暂停播放',
       PlayerFailureKind.invalidSource => '无效的媒体源或播放参数',
       PlayerFailureKind.unsupportedHeaders => '不支持的媒体请求头',
@@ -983,7 +728,6 @@ class SharedPlayerEngine
     }
     _playOperation?.cancel();
     _seekOperation?.cancel();
-    _presentationOperation?.cancel();
     _cancelNetworkRetry();
     unawaited(() async {
       var released = false;
@@ -1016,7 +760,6 @@ class SharedPlayerEngine
           _publish(
             _snapshot.copyWith(
               phase: PlaybackPhase.failed,
-              position: resumePosition,
               desiredPlaying: false,
               isBuffering: false,
               isSeeking: false,
@@ -1039,32 +782,6 @@ class SharedPlayerEngine
     (backend) => backend.play(),
     allowed: () => _liveLoadAccepted && _snapshot.desiredPlaying,
   );
-
-  Future<void> _confirmPresentation(
-    PlaybackBackend backend,
-    PlaybackOperation operation,
-  ) async {
-    await operation.wait(backend.confirmPresentation(operation));
-    if (_current(operation.generation, backend)) _presentationConfirmed = true;
-  }
-
-  @override
-  Future<void> confirmPreparedPresentation(Duration timeout) async {
-    final backend = _backend;
-    if (_presentationConfirmed || !_requiresVideo || backend == null) return;
-    _presentationOperation?.cancel();
-    final operation = _presentationOperation = PlaybackOperation(
-      _generation,
-      timeout,
-    );
-    try {
-      await _confirmPresentation(backend, operation);
-    } finally {
-      if (identical(_presentationOperation, operation)) {
-        _presentationOperation = null;
-      }
-    }
-  }
 
   @override
   Future<void> play() {
@@ -1102,17 +819,16 @@ class SharedPlayerEngine
           _control(generation, (b) => b.play(), allowed: allowed),
         );
       }
-      final confirmAudio = !_audioConfirmed;
-      if (confirmAudio || (_requiresVideo && !_presentationConfirmed)) {
+      if (!_audioConfirmed) {
         _waitingForPair = true;
         _publish(_snapshot.copyWith(phase: _phase()));
         // A paused open already applied the user settings.
         // A first play only needs the evidence deferred by a paused open.
-        if (_requiresAudio && confirmAudio) {
+        if (_requiresAudio) {
           await operation.wait(backend.confirmAudio(operation));
         }
         if (_requiresVideo) {
-          await _confirmPresentation(backend, operation);
+          await operation.wait(backend.confirmPresentation(operation));
         }
       }
       if (!_live) {
@@ -1128,8 +844,6 @@ class SharedPlayerEngine
         _timeline(buffered: backend.buffered)
             .copyWith(phase: _phase(), isBuffering: _backendBuffering),
       );
-      _checkRejectedRead(generation, backend);
-      _checkAudio(generation, backend);
     } on SourceSuperseded {
       final failing = _failing;
       if (_current(generation, backend) && failing != null) throw await failing;
@@ -1152,7 +866,7 @@ class SharedPlayerEngine
 
   @override
   Future<void> pause() {
-    _cancelNetworkRetry(keepAudioWarning: true);
+    _cancelNetworkRetry();
     if (_disposed || _snapshot.phase == PlaybackPhase.idle) {
       return Future.value();
     }
@@ -1311,39 +1025,9 @@ class SharedPlayerEngine
   }
 
   @override
-  Future<void> setAndroidAudioOutput(AndroidAudioOutput output) => _control(
-    _generation,
-    (backend) async {
-      if (backend case final AndroidAudioOutputControl control) {
-        await control.setAndroidAudioOutput(output);
-      }
-    },
-    allowed: () => !_opening && !_terminal,
-    nonFatalErrorMessage: '当前播放的音频输出更新失败',
-  );
-
-  @override
-  Future<void> setCacheLimits(PlaybackCacheLimits limits) {
-    if (!isValidPlaybackCacheLimits(limits)) {
-      throw ArgumentError.value(limits, 'limits');
-    }
-    return _control(
-      _generation,
-      (backend) async {
-        if (backend case final PlaybackCacheControl control) {
-          await control.setCacheLimits(limits);
-        }
-      },
-      allowed: () => !_opening && !_terminal,
-      nonFatalErrorMessage: '当前播放的缓存大小更新失败',
-    );
-  }
-
-  @override
   Future<void> setRate(double rate) {
     if (!rate.isFinite || rate <= 0) throw ArgumentError.value(rate, 'rate');
     if (_disposed || _live) return Future.value();
-    if (rate != _snapshot.rate) _underruns?.reset();
     _publish(_snapshot.copyWith(rate: rate));
     if (_opening) return Future.value();
     return _control(_generation, (b) => b.setRate(_snapshot.rate));

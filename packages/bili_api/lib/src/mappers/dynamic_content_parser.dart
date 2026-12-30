@@ -25,9 +25,6 @@ Uri _voteUrl(String id, String dynamicId) => Uri.https(
 );
 
 Uri? _richNodeUrl(Map<String, Object?> node, String dynamicId) {
-  if (node['type'] == 'RICH_TEXT_NODE_TYPE_LOTTERY') {
-    return dynamicLotteryUrl(dynamicId);
-  }
   final rid = node['rid'];
   final numericId = _id(rid);
   if (node['type'] == 'RICH_TEXT_NODE_TYPE_TOPIC' && numericId != null) {
@@ -36,28 +33,8 @@ Uri? _richNodeUrl(Map<String, Object?> node, String dynamicId) {
   if (node['type'] == 'RICH_TEXT_NODE_TYPE_VOTE' && numericId != null) {
     return _voteUrl(numericId, dynamicId);
   }
-  final jump = node['jump_url'];
-  final direct = _uri(jump);
+  final direct = _uri(node['jump_url']);
   if (direct != null) return direct;
-  if (jump is String && jump.length <= 8192) {
-    final app = Uri.tryParse(jump);
-    if (app case Uri(scheme: 'bilibili', hasPort: false, userInfo: '')
-        when const {
-          'space',
-          'live',
-          'article',
-          'opus',
-          'dynamic',
-          'following',
-          'pgc',
-          'topic',
-          'topic-detail',
-          'cheese',
-          'video',
-        }.contains(app.host)) {
-      return app;
-    }
-  }
   return switch (node['type']) {
     'RICH_TEXT_NODE_TYPE_BV'
         when rid is String && RegExp(r'^BV[0-9A-Za-z]{10}$').hasMatch(rid) =>
@@ -81,6 +58,11 @@ Uri? _richNodeUrl(Map<String, Object?> node, String dynamicId) {
       't.bilibili.com',
       '/vote/h5/index/',
       {'vote_id': numericId},
+    ),
+    'RICH_TEXT_NODE_TYPE_LOTTERY' => Uri.https(
+      'www.bilibili.com',
+      '/h5/lottery/result',
+      {'business_id': dynamicId},
     ),
     _ => null,
   };
@@ -226,31 +208,6 @@ List<ApiDynamicContentCard> _contentCards(
         ),
       );
     }
-  } else if (type == 'ADDITIONAL_TYPE_UPOWER_LOTTERY') {
-    final value = _map(additional['upower_lottery']);
-    final button = _map(value['button']);
-    final actionUrl = _lotteryTarget(button['jump_url']);
-    // The attachment, its prize and its button have independent targets.
-    // In particular, a checked button with no jump must stay disabled.
-    result.add(
-      ApiDynamicContentCard(
-        kind: ApiDynamicCardKind.lottery,
-        title: _text(value['title'], fallback: '充电抽奖'),
-        badge: value['state'] == -1 ? '已结束' : '充电抽奖',
-        description: _join([value['desc1'], value['desc2'], value['hint']]),
-        lotteryPrize: _lotteryPrize(value['desc']),
-        coverUrl: _uri(value['cover']),
-        url: _lotteryTarget(value['jump_url']),
-        actionUrl: actionUrl,
-        actionLabel: _text(
-          _map(button['jump_style'])['text'],
-          fallback: _text(
-            _map(button['check'])['text'],
-            fallback: actionUrl == null ? '' : '查看详情',
-          ),
-        ),
-      ),
-    );
   } else if (additional.isNotEmpty) {
     final (key, kind, label) = switch (type) {
       'ADDITIONAL_TYPE_UGC' => ('ugc', ApiDynamicCardKind.ugc, '相关视频'),
@@ -260,6 +217,11 @@ List<ApiDynamicContentCard> _contentCards(
         '预约',
       ),
       'ADDITIONAL_TYPE_VOTE' => ('vote', ApiDynamicCardKind.vote, '投票'),
+      'ADDITIONAL_TYPE_UPOWER_LOTTERY' => (
+        'upower_lottery',
+        ApiDynamicCardKind.lottery,
+        '抽奖',
+      ),
       'ADDITIONAL_TYPE_MATCH' => ('match', ApiDynamicCardKind.match, '赛事'),
       'ADDITIONAL_TYPE_COMMON' => ('common', ApiDynamicCardKind.common, '相关内容'),
       _ => ('', ApiDynamicCardKind.unknown, '更多附加内容'),
@@ -328,7 +290,6 @@ List<ApiDynamicContentCard> _contentCards(
     result.add(
       ApiDynamicContentCard(
         reservation: reserve,
-        lotteryPrize: reservation ? _lotteryPrize(value['desc3']) : null,
         kind: kind,
         title: _text(
           value['title'],
@@ -354,7 +315,7 @@ List<ApiDynamicContentCard> _contentCards(
                 match['center_bottom'],
               ])
             : _join([
-                if (!reservation) value['desc3'],
+                value['desc3'],
                 value['desc'],
                 if (reserve == null)
                   if (parseWebCount(value['reserve_total']) case final total?)
@@ -375,17 +336,6 @@ List<ApiDynamicContentCard> _contentCards(
     );
   }
   return result;
-}
-
-Uri? _lotteryTarget(Object? value) =>
-    value is String ? officialWebTarget(value) : null;
-
-({String text, Uri? url})? _lotteryPrize(Object? value) {
-  final prize = _map(value);
-  final text = _text(prize['text'], fallback: _text(value));
-  final url = _lotteryTarget(prize['jump_url']);
-  if (text.isEmpty && url == null) return null;
-  return (text: text.isEmpty ? '查看抽奖详情' : text, url: url);
 }
 
 String _join(Iterable<Object?> values) => values

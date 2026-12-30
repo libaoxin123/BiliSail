@@ -58,7 +58,7 @@ packages:
     source: hosted
     version: "0.1.4"
   audio_session:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: audio_session
       sha256: f9e7711a0e24ca8b40f5d7ac374c3c6e55016f3157912badd18199cdbbca5c4d
@@ -475,14 +475,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "1.6.0"
-  http2:
-    dependency: transitive
-    description:
-      name: http2
-      sha256: "27348caf6edf1a0dc12cf328fdbec5656ffd61ba8fbd0ebb1473edb04b1f0336"
-      url: "https://pub.dev"
-    source: hosted
-    version: "3.2.0"
   http_parser:
     dependency: transitive
     description:
@@ -700,18 +692,18 @@ packages:
     dependency: "direct overridden"
     description:
       path: media_kit
-      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      resolved-ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      url: "https://github.com/CKopoer/media-kit.git"
+      ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      resolved-ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      url: "https://github.com/Predidit/media-kit.git"
     source: git
     version: "1.1.11"
   media_kit_video:
     dependency: "direct overridden"
     description:
       path: media_kit_video
-      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      resolved-ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      url: "https://github.com/CKopoer/media-kit.git"
+      ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      resolved-ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      url: "https://github.com/Predidit/media-kit.git"
     source: git
     version: "1.2.5"
   meta:
@@ -866,14 +858,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "4.0.0"
-  pool:
-    dependency: transitive
-    description:
-      name: pool
-      sha256: "4177f68c237ea2128d1bee66ac17b2ce05ba3dbaafcbdd54c5d40a39d0b6b11c"
-      url: "https://pub.dev"
-    source: hosted
-    version: "1.5.3"
   posix:
     dependency: transitive
     description:
@@ -1130,10 +1114,10 @@ packages:
     dependency: transitive
     description:
       name: test_api
-      sha256: "0a10344e901e5b2e63819567951cb6a06673ed6b84f40462188ff5a0c41f371f"
+      sha256: "47481c58bb92d0b1d218f0510ff5647e768f8e1256d07077a151fb520923b51d"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.14"
+    version: "0.7.15"
   typed_data:
     dependency: transitive
     description:
@@ -1238,14 +1222,6 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.4"
-  visibility_detector:
-    dependency: "direct main"
-    description:
-      name: visibility_detector
-      sha256: dd5cc11e13494f432d15939c3aa8ae76844c42b723398643ce9addb88a5ed420
-      url: "https://pub.dev"
-    source: hosted
-    version: "0.4.0+2"
   vm_service:
     dependency: transitive
     description:
@@ -1303,7 +1279,7 @@ packages:
     source: hosted
     version: "1.5.0"
   webview_all_android:
-    dependency: "direct main"
+    dependency: transitive
     description:
       name: webview_all_android
       sha256: f40dc75d8b98a08ad2d33305b71e08d281e4d57c5cd23cbd84c9bafbaf161a97

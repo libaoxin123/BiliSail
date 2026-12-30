@@ -9,30 +9,24 @@
 | PiliPlus 选项 | BiliSail 实施 |
 | --- | --- |
 | buvid | 独立 App 设备标识由应用自动生成并持久化，保留已有值；2026-10-28 移除设置中的显示、手工编辑和随机生成入口 |
-| 首页使用 app 端推荐 | 支持即时切换 Web／App／桌面端。Android 和 iOS 默认 App 推荐，其他平台默认 Web 推荐。无 App 凭据时使用游客推荐，有效同账号凭据才用于账号推荐及反馈。详见 [App 接入](app-recommendation-design.md) |
+| 首页使用 app 端推荐 | 支持即时切换 Web/App；默认保留 Web，所有登录方式均可切换 App 来源，无 App 凭据时使用游客推荐，有效同账号凭据才用于账号推荐及反馈；设置仅显示当前推荐身份，详见[App 接入](app-recommendation-design.md) |
 | 保留首页推荐刷新 | 支持；新内容在前，旧内容稳定去重后保留，旧内容最多 200 条；失败保留旧内容并提供显式重试 |
 | 显示上次看到位置提示 | 支持；在新内容与保留内容之间显示提示；没有旧内容时不显示 |
 | 点赞率 | 支持 0/1/2/3/4% 预设及自定义 0–100%，用于推荐、热门、排行、分区及启用过滤的相关视频；App 未提供明确点赞数时保持未知 |
 | 标题关键词过滤 | 支持；以上范围均生效，每行一个普通文本关键词，忽略大小写 |
-| 分区关键词过滤 | 支持 App 推荐、热门、排行、分区；首页分区列表在稿件缺少分区名称时使用当前目录项名称。Web 推荐/相关视频仅使用响应提供的名称，无需额外请求详情。 |
+| 分区关键词过滤 | 支持 App 推荐、热门、排行、分区；Web 推荐/相关视频只有响应提供分区名称时生效，不额外请求详情 |
 | 视频时长 | 支持 0/30/60/90/120 秒预设及自定义 0–604800 秒，作用于推荐与启用过滤的相关视频 |
 | 播放量 | 支持 0/50/100/500/1000 预设及自定义 0–2147483647，作用于上述视频列表 |
 | 已关注 UP 豁免推荐过滤 | 支持；Web 信任明确的 is_followed，App 额外识别精确“已关注/新关注”；不逐卡查询关注状态 |
 | 过滤器也应用于详情页相关视频 | 支持；开关只影响相关视频，不扩大到搜索、动态、历史、收藏或下载 |
 
-默认过滤阈值为 0、关键词为空、豁免/相关视频开关开启。刷新保留默认关闭，以保留本项目原有刷新行为；提示默认开启，随保留功能使用。有效旧偏好保持。全局恢复默认、单独恢复推荐流默认以及推荐来源缺失或无效时，都使用当前平台的默认来源。
+默认过滤阈值为 0、关键词为空、豁免/相关视频开关开启。刷新保留默认关闭，以保留本项目原有刷新行为；提示默认开启，随保留功能使用。有效旧偏好保持；恢复默认与缺失/非法配置回退一致。
 
 首阶段兼容性探测：App feed 的游客 GET 返回 HTTP 200、业务码 0、10 张卡片，抽样只有 aid/player_args、无 bvid，统计为缩写字符串。后续接入以独立 profile、设备/授权仓储、aid 本地转换和服务端反馈原因解决这些适配点，不逐卡补查详情。游客成功不代表登录个性化与反馈已在线验证，当前结果见[App 接入记录](app-recommendation-design.md)。
 
-## 内容过滤关键词
-
-在「设置 → 推荐与过滤 → 内容过滤」中分别编辑三组关键词。标题和分区各最多 256 个，UP 主名称最多 1000 个。每行一个关键词，每个最多 64 字符。设置页显示总数和前 3 个关键词，摘要最多两行。打开编辑器可查看完整列表，清空并保存即可关闭该组过滤。扩容沿用原有存储格式，升级保留已保存的关键词。
-
-各组按普通文本匹配，忽略大小写，对应字段包含任一关键词就隐藏视频。UP 主名称的过滤范围与标题一致，沿用已关注 UP 豁免和详情页相关视频开关。只读取列表返回的 `VideoSummary.author`，不补查详情，也不向服务端提交反馈。缺少名称的视频和 App 推荐中的非视频卡片跳过此项检查，避免将按钮文案当作 UP 主名称。偏好快照从 89 升至 90 时加入 `recommendations.uploaderKeywords`，旧设置缺少该字段时使用空列表。
-
 ## 代码结构
 
-1. `lib/domain/recommendation_settings.dart` 定义不可变偏好与纯 Dart 编译过滤规则。单独嵌入 `AppSettings.recommendations`，避免把推荐选项散布到顶层。关键词编辑、保存和读取共用各组上限，不执行用户正则。
+1. `lib/domain/recommendation_settings.dart` 定义不可变偏好与纯 Dart 编译过滤规则。单独嵌入 `AppSettings.recommendations`，避免把推荐选项散布到顶层。关键词最多 32 个、每个最多 64 字符，不执行任意用户正则。
 2. 设置继续使用 `SettingsController` 的串行保存/失败回退和 `SqliteSettingsRepository` 的 `preferences.v1` 快照；增加嵌套字段，不改 SQLite 表或版本。新增独立 `RecommendationSettingsSection` 与“推荐流”分类，复用既有路由、滑动和页面保留。
 3. API 包仅解析可选 `likeCount/categoryName/isFollowed`，不持有产品规则。主应用 Repository 映射为共享领域模型，不在 UI 解析协议。
 4. `lib/shared/application/recommendation_filter_provider.dart` 按推荐偏好选择订阅并编译规则，其他设置变化不会重复编译或刷新列表。
@@ -41,8 +35,6 @@
 
 ## 性能与生命周期约束
 
-- `RecommendationFilter` 为标题、UP 主名称和分区分别建立内存索引，空词表跳过。关键词和待匹配文本仍先转为小写。单个 UTF-16 码元的词用集合查找，其余按前两个码元分组。扫描文本时逐个位置检查，只对同组候选调用 `startsWith`，命中即停止。分页复用索引，大量关键词共享相同前缀时仍需逐个核对候选。
-- [过滤规则测试](../test/domain/recommendation_settings_test.dart)覆盖末尾单字、重叠前缀、表情和大小写，并用固定随机种子的 4000 组样本与原有 `contains` 匹配结果对照。
 - 不在 build、滚动或 position 回调遍历全量内容；保留现有自然高度 Sliver、局部卡片反馈及 Widget 缓存生命周期，不扩大 cacheExtent。
 - 默认关闭过滤时不额外复制列表；启用时可见索引仅增加条目引用，不复制视频对象。普通追加只处理新页；同 ID 更新导致移除时允许一次索引重建。
 - 刷新最多从旧索引取 200 条，保留内容不随重复刷新额外累积。已有普通分页列表仍遵循项目既有分页生命周期，不声称总列表已有硬性内存上限。
@@ -57,7 +49,7 @@
 
 ## 实施结果与数据处理探针
 
-实现入口为[纯 Dart 偏好与规则](../lib/domain/recommendation_settings.dart)、[共享 Provider](../lib/shared/application/recommendation_filter_provider.dart)、[查询索引](../lib/features/feed/application/filtered_feed_index.dart)、[推荐控制器](../lib/features/feed/application/feed_controller.dart)、[独立设置组件](../lib/features/settings/presentation/recommendation_settings_section.dart)和[相关视频 Provider](../lib/features/video/application/video_extras_controller.dart)。首阶段设置快照增至 29，App 来源接入后增至 30，SQLite schema 保持 3。当时标题和分区关键词各限 32 条，以下数据仅覆盖该规模。保留提示按第一条仍可见的旧内容定位，调整过滤后同步更新。App/buvid 与安全授权结构见[后续接入设计](app-recommendation-design.md)。
+实现入口为[纯 Dart 偏好与规则](../lib/domain/recommendation_settings.dart)、[共享 Provider](../lib/shared/application/recommendation_filter_provider.dart)、[查询索引](../lib/features/feed/application/filtered_feed_index.dart)、[推荐控制器](../lib/features/feed/application/feed_controller.dart)、[独立设置组件](../lib/features/settings/presentation/recommendation_settings_section.dart)和[相关视频 Provider](../lib/features/video/application/video_extras_controller.dart)。首阶段设置快照增至 29，App 来源接入后增至 30，SQLite schema 保持 3。标题/分区关键词分别最多 32 条、每条最多 64 字符；不执行用户正则。保留提示按第一条仍可见的旧内容定位，调整过滤后同步更新。App/buvid 与安全授权结构见[后续接入设计](app-recommendation-design.md)。
 
 [合成探针](../tool/benchmark_recommendation_filter.dart)使用纯 Dart AOT：每种模式预热一次，每组 600 次追加 20 条，前 100 次不计入样本。启用组包含 32 个标题关键词、32 个分区关键词及三项数值阈值，每条标题约 120 字符，关键词均未命中；模型构建在计时之外。基线直接调用本项目原 `FeedItemIndex.merge`，关闭/启用组分别调用新的查询包装层。以下为本机 Windows、Dart 3.13.5 的一次运行，单位微秒：
 
@@ -97,7 +89,7 @@ dart compile exe tool/benchmark_recommendation_filter.dart -o build/recommendati
 - 控制器每次刷新创建新的 `RequestCancellation`。仓储只为当前查询作用域保留失败页的序号，显式重试该页时复用；新刷新即使页码同为 1，也取得新序号。
 - 成功响应即消费该序号，包括原始空批次及过滤非视频卡片后为空。空页仍按现有契约停止自动分页，用户下一次刷新可以取得下一批，不自动无限补页。
 - 失败页记录同时匹配账号 epoch；旧响应不能清除其他页或新会话的记录。查询以弱引用关联取消作用域，关闭查询后不由仓储永久保留。
-- App 推荐保留 `idx=page-1` 和首请求 `pull=true`。首页分区在 2026-12-11 迁移为独立的 `display_id` 批次序号，见[分区端点与验证](validation/api-endpoints.md#首页分区目录与推荐流)。
+- 分区列表继续使用真实 `pn`，App 推荐保留 `idx=page-1` 和首请求 `pull=true`，不修改来源默认值、设置、UI 或仓储公共契约。
 
 [回归测试](../test/features/feed/web_recommendation_refresh_test.dart)通过真实控制器与 fake transport 覆盖连续刷新/翻页、首批及中途成功空批次、仅含非视频卡片、分页失败重试、新刷新重试、取消后迟到响应、账号 epoch、交错查询作用域、分区分页及非法/已取消请求。修复前新增 11 项中 8 项失败；修复后 11 项及原仓储用例全部通过。
 

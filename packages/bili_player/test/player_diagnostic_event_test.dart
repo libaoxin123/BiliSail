@@ -4,37 +4,6 @@ import 'package:bili_player/bili_player.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('only local decoder and EDL queue evidence flags missing audio', () {
-    for (final (prefix, text, warning) in [
-      ('ad', 'Error decoding audio.', true),
-      ('timeline', '  audio/1: 0 packets, 0 bytes', true),
-      ('timeline', '  audio/1: 1 packets, 500 bytes', false),
-      ('timeline', '  video/0: 0 packets, 0 bytes', false),
-      ('ffmpeg/audio', 'Error decoding audio.', false),
-      ('ffmpeg', 'Stream ends prematurely', false),
-      ('vd', 'Error decoding video.', false),
-    ]) {
-      expect(
-        NativeErrorSummary.classify(text, prefix: prefix).isAudioReadWarning,
-        warning,
-        reason: text,
-      );
-    }
-  });
-
-  test('only explicit media HTTP denials request new addresses', () {
-    for (final (prefix, message, denied) in [
-      ('ffmpeg', 'http: HTTP error 403 Forbidden', true),
-      ('ffmpeg/demuxer', 'Server returned 410 Gone', true),
-      ('lavf', 'HTTP error 503 Service Unavailable', false),
-      ('vo', 'HTTP error 403 Forbidden', false),
-      ('ffmpeg', 'https://cdn.example/403?deadline=410', false),
-    ]) {
-      final summary = NativeErrorSummary.classify(message, prefix: prefix);
-      expect(summary.isMediaAccessRejected, denied, reason: message);
-    }
-  });
-
   test(
     'hardware frame warnings and nested output failures keep safe categories',
     () {
@@ -50,13 +19,6 @@ void main() {
       );
       expect(output.cause, NativeErrorCause.videoOutput);
       expect(output.component, 'vo');
-      final mailbox = NativeErrorSummary.classify(
-        'Validation failed: dst->params.blit_dst (../src/gpu.c:318)',
-        prefix: 'libmpv_render/libplacebo',
-      );
-      expect(mailbox.detail, NativeErrorDetail.renderTargetNotWritable);
-      expect(mailbox.cause, NativeErrorCause.videoOutput);
-      expect(mailbox.isVideoDecodeError, isFalse);
       final event = PlayerDiagnosticEvent(
         kind: PlayerDiagnosticKind.nativeLog,
         snapshot: const PlaybackSnapshot(
@@ -251,40 +213,6 @@ void main() {
     );
   });
 
-  test('audio driver failures are distinct from exhausted audio outputs', () {
-    for (final (prefix, text, detail) in [
-      (
-        'ao/coreaudio',
-        'unable to set the input channel layout on the audio unit (-50)',
-        NativeErrorDetail.audioDriverInit,
-      ),
-      (
-        'ao',
-        "Failed to initialize audio driver 'coreaudio'",
-        NativeErrorDetail.audioDriverInit,
-      ),
-      (
-        'cplayer',
-        'Could not open/initialize audio device -> no sound.',
-        NativeErrorDetail.audioDeviceUnavailable,
-      ),
-    ]) {
-      final summary = NativeErrorSummary.classify(text, prefix: prefix);
-      expect(summary.cause, NativeErrorCause.audioOutput);
-      expect(summary.detail, detail);
-      expect(summary.component, prefix == 'cplayer' ? 'cplayer' : 'ao');
-    }
-    // A demuxer can print arbitrary media text. Only the player announces
-    // that all output attempts have failed.
-    expect(
-      NativeErrorSummary.classify(
-        'Could not open/initialize audio device -> no sound.',
-        prefix: 'lavf',
-      ).detail,
-      NativeErrorDetail.unknown,
-    );
-  });
-
   test('audio decoding errors retain the sanitized decoder category', () {
     final summary = NativeErrorSummary.classify(
       'Error decoding audio.',
@@ -359,43 +287,6 @@ void main() {
       );
       expect(summary.cause, NativeErrorCause.decoder);
       expect(summary.component, prefix);
-      expect(summary.isTransportReadError, false);
-    }
-  });
-
-  test('FFmpeg TLS and I/O read errors can reach VOD recovery', () {
-    const reconnect =
-        'https: Will reconnect at 245760 in 1 second(s), error=I/O error.';
-    expect(
-      NativeErrorSummary.classify(reconnect, prefix: 'ffmpeg').detail,
-      NativeErrorDetail.httpReconnectBackoff,
-    );
-    expect(
-      NativeErrorSummary.classify(
-        reconnect.replaceFirst('1 second', '0 second'),
-        prefix: 'ffmpeg',
-      ).detail,
-      NativeErrorDetail.unknown,
-    );
-    expect(
-      NativeErrorSummary.classify(reconnect, prefix: 'vd').detail,
-      isNot(NativeErrorDetail.httpReconnectBackoff),
-    );
-    for (final message in [
-      'tls: Error in the pull function.',
-      'Input/output error',
-    ]) {
-      expect(
-        NativeErrorSummary.classify(
-          message,
-          prefix: 'ffmpeg',
-        ).isTransportReadError,
-        true,
-      );
-      expect(
-        NativeErrorSummary.classify(message, prefix: 'vo').isTransportReadError,
-        false,
-      );
     }
   });
 }

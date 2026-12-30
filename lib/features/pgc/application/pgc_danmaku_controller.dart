@@ -71,11 +71,6 @@ final class PgcDanmakuController extends Notifier<PgcDanmakuState> {
         _ => false,
       };
 
-  void acknowledgeUncertain() {
-    if (state.busy || !state.uncertain) return;
-    state = PgcDanmakuState(signedIn: state.signedIn);
-  }
-
   Future<bool> send(
     String text, {
     required int mode,

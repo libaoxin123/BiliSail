@@ -7,29 +7,6 @@ import 'package:crypto/crypto.dart';
 import 'package:test/test.dart';
 
 void main() {
-  test(
-    'HD projection carries the HD source while keeping the TV contract',
-    () async {
-      final transport = _Transport();
-      final api = BiliApiClient(transport: transport);
-      addTearDown(api.close);
-      await CastClient(api).playInfo(
-        objectId: '170001',
-        cid: '99',
-        episode: false,
-        quality: 80,
-        accessToken: 'fixture',
-        profile: ApiAppProfile.hd,
-      );
-      final params = transport.uris.single.queryParameters;
-      expect(params['mobi_app'], 'android_hd');
-      expect(params['appkey'], 'dfca71928277209b');
-      expect(params['mobile_access_key'], 'fixture');
-      expect(params['access_key'], 'fixture');
-      expect(params['is_proj'], '1');
-    },
-  );
-
   for (final episode in [false, true]) {
     test(
       'TV ${episode ? 'PGC' : 'UGC'} signs once without Web cookies',
@@ -60,8 +37,6 @@ void main() {
         expect(params['access_key'], 'fixture token%');
         expect(params['mobile_access_key'], 'fixture token%');
         expect(params['is_proj'], '1');
-        expect(params['protocol'], '1');
-        expect(params['fnval'], '130');
         final keys = params.keys.where((key) => key != 'sign').toList()..sort();
         final query = keys
             .map(
@@ -82,92 +57,6 @@ void main() {
       },
     );
   }
-  test(
-    'TV formats, entitlement flags and negotiated QN use the same identity',
-    () async {
-      final transport = _Transport();
-      transport.data.addAll({
-        'quality': '192',
-        'timelength': 125500,
-        'accept_quality': [125, 80, 64, 32, 16],
-        'accept_description': ['HDR', 'wrong positional label'],
-        'support_formats': [
-          {'quality': 120, 'new_description': '4K'},
-          {'quality': 112, 'display_desc': '1080P+'},
-          {'quality': 208, 'new_description': '1080P'},
-          {'quality': 64, 'new_description': '720P'},
-          {'quality': 160, 'new_description': '480P'},
-          {'quality': 176, 'description': 'Preview'},
-        ],
-        'qn_extras': [
-          {'qn': 120, 'yst_only': true},
-          {'qn': 112, 'need_vip': 1},
-          {'qn': 80, 'need_login': true},
-          {'qn': 48, 'is_preview': true},
-        ],
-      });
-      final client = CastClient(BiliApiClient(transport: transport));
-      Future<ApiCastPlayInfo> read({
-        String? token,
-        bool cloudTv = false,
-        int qn = 64,
-      }) => client.playInfo(
-        objectId: '1',
-        cid: '2',
-        episode: false,
-        quality: qn,
-        accessToken: token,
-        cloudTv: cloudTv,
-      );
-      final guest = await read();
-      expect(guest.quality, 64);
-      expect(guest.duration, const Duration(milliseconds: 125500));
-      expect(guest.qualities, {64: '720P', 32: '480P'});
-      final cloud = await read(token: 'fixture', cloudTv: true, qn: 112);
-      // The requested VIP rendition actually negotiated 720P.
-      expect(cloud.qualities, {120: '4K', 80: '1080P', 64: '720P', 32: '480P'});
-      final standard = await read(token: 'fixture');
-      expect(standard.qualities.keys, [112, 80, 64, 32]);
-    },
-  );
-
-  test(
-    'legacy TV menus use parallel descriptions only without structured formats',
-    () async {
-      final transport = _Transport();
-      transport.data.addAll({
-        'quality': 64,
-        'accept_quality': [192, 16],
-        'accept_description': ['720P', '360P'],
-      });
-      final client = CastClient(BiliApiClient(transport: transport));
-      Future<ApiCastPlayInfo> read() =>
-          client.playInfo(objectId: '1', cid: '2', episode: false, quality: 64);
-      expect((await read()).qualities, {64: '720P', 16: '360P'});
-      transport.data['support_formats'] = [];
-      expect((await read()).qualities, {64: '64'});
-    },
-  );
-
-  test(
-    'missing TV quality stays unknown while segment length is available',
-    () async {
-      final transport = _Transport();
-      transport.data = {
-        'timelength': -1,
-        'durl': [
-          {'url': 'https://cdn.example/video.mp4', 'length': '24000'},
-        ],
-      };
-      final info = await CastClient(
-        BiliApiClient(transport: transport),
-      ).playInfo(objectId: '1', cid: '2', episode: false, quality: 80);
-      expect(info.quality, isNull);
-      expect(info.qualities, isEmpty);
-      expect(info.duration, const Duration(seconds: 24));
-    },
-  );
-
   test(
     'guest omits credentials and rejects DASH-only or segmented media',
     () async {

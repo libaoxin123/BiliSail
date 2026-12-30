@@ -1,5 +1,4 @@
 import '../../../domain/video.dart';
-import 'video_queue_order.dart';
 import 'watch_later_queue.dart';
 
 typedef VideoSequenceTarget = ({VideoId id, String? cid});
@@ -10,8 +9,6 @@ VideoSequenceTarget? adjacentVideoSource(
   String cid,
   int direction, {
   WatchLaterQueue? queue,
-  VideoCollection? collection,
-  VideoQueueSequence queueSequence = VideoQueueSequence.sequential,
   bool reverseCollection = false,
 }) {
   final index = video.parts.indexWhere((part) => part.cid == cid);
@@ -22,24 +19,10 @@ VideoSequenceTarget? adjacentVideoSource(
   }
   // A watch-later entry retains its originating queue as the outer sequence.
   if (queue != null) {
-    final next = queueSequence.adjacent(queue, video.summary.id, direction);
+    final next = queue.adjacent(video.summary.id, direction);
     return next == null ? null : (id: next.video.id, cid: null);
   }
-  return adjacentCollectionVideo(
-    video,
-    direction,
-    collection: collection,
-    reverseCollection: reverseCollection,
-  );
-}
-
-VideoSequenceTarget? adjacentCollectionVideo(
-  VideoDetail video,
-  int direction, {
-  VideoCollection? collection,
-  bool reverseCollection = false,
-}) {
-  final entries = (collection ?? video.collection)?.entries;
+  final entries = video.collection?.entries;
   if (entries == null) return null;
   final current = entries.indexWhere((entry) => entry.id == video.summary.id);
   final next = current + (reverseCollection ? -direction : direction);
@@ -52,21 +35,20 @@ VideoSequenceTarget? adjacentCollectionVideo(
 VideoSequenceTarget? firstVideoSource(
   VideoDetail video, {
   WatchLaterQueue? queue,
-  VideoCollection? collection,
-  VideoQueueSequence queueSequence = VideoQueueSequence.sequential,
   bool reverseCollection = false,
 }) {
   if (queue != null) {
-    final first = queueSequence.restart(queue, video.summary.id);
+    if (queue.hasPrevious) return null;
+    final first = queue.items.firstOrNull;
     return first == null ? null : (id: first.video.id, cid: null);
   }
-  if ((collection ?? video.collection) case final available?) {
-    if (!available.entries.any((entry) => entry.id == video.summary.id)) {
+  if (video.collection case final collection?) {
+    if (!collection.entries.any((entry) => entry.id == video.summary.id)) {
       return null;
     }
     final first = reverseCollection
-        ? available.entries.lastOrNull
-        : available.entries.firstOrNull;
+        ? collection.entries.lastOrNull
+        : collection.entries.firstOrNull;
     return first == null
         ? null
         : (id: first.id, cid: first.parts.firstOrNull?.cid);

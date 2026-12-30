@@ -112,14 +112,6 @@ void main() {
               .title,
           'batch4',
         );
-        final feedback = container
-            .read(feedControllerProvider)
-            .items
-            .requireValue
-            .single
-            .recommendationFeedback;
-        expect(feedback?.source, source);
-        expect(feedback?.selectUploader()?.source, source);
         if (desktop) {
           expect(
             transport.recommendations.map(
@@ -283,10 +275,10 @@ void main() {
         () async {
           await load(
             page: 3,
-            categoryId: '1005',
+            categoryId: '1',
             cancellation: RequestCancellation(),
           );
-          expect(transport.regional.single.queryParameters['display_id'], '3');
+          expect(transport.regional.single.queryParameters['pn'], '3');
           expect(
             transport.regional.single.queryParameters.containsKey('fresh_idx'),
             isFalse,
@@ -346,11 +338,9 @@ ApiHttpResponse _batch(
         : [
             {
               'bvid': 'BV12345678${index.toString().padLeft(2, '0')}',
-              'id': index,
-              'goto': 'av',
               'title': 'batch$index',
               'duration': 60,
-              'owner': {'mid': 7, 'name': 'UP'},
+              'owner': {'name': 'UP'},
               'stat': {'view': 42, 'danmaku': 2},
             },
           ],
@@ -388,7 +378,7 @@ final class _Transport implements ApiTransport {
         },
       });
     }
-    if (uri.path == '/x/web-interface/region/feed/rcmd') {
+    if (uri.path == '/x/web-interface/newlist') {
       regional.add(uri);
       return _json({
         'code': 0,

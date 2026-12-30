@@ -1,14 +1,9 @@
 import '../../support/material_tooltip_finder.dart';
-import '../../support/television_test_host.dart';
-import '../../support/television_playback_host.dart';
-
-import 'package:bilisail/core/presentation/page_back_scope.dart';
 
 import '../../support/input_test_app.dart';
 import '../../support/playback_layout_session_fake.dart';
 
 import 'package:bilisail/features/playback/application/playback_session.dart';
-import 'package:bilisail/features/playback/domain/casting.dart';
 
 import '../../support/text_selection.dart';
 
@@ -39,7 +34,6 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../support/playback_info_finder.dart';
 import '../../support/pgc_follow_fake.dart';
 
 final _season = PgcSeason(
@@ -75,156 +69,6 @@ final _season = PgcSeason(
 );
 
 void main() {
-  testWidgets(
-    'TV PGC details skip static text and reach episodes before related seasons',
-    (tester) async {
-      tester.view.physicalSize = const Size(960, 540);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final auth = _Auth();
-      final details = ValueNotifier(false);
-      final back = PageBackController();
-      addTearDown(auth.dispose);
-      addTearDown(details.dispose);
-      addTearDown(back.dispose);
-      final selections = <String>[];
-      await tester.pumpWidget(
-        televisionPlaybackHost(
-          ProviderScope(
-            overrides: [
-              pgcRepositoryProvider.overrideWithValue(_Repo()),
-              authRepositoryProvider.overrideWithValue(auth),
-            ],
-            child: InputTestApp(
-              home: Scaffold(
-                body: PgcScreen(
-                  seasonId: 's1',
-                  commentsBuilder: (_, _, _) => const SizedBox(),
-                  onOpenSeason: (_) =>
-                      fail('Focusing episodes must not open a related season'),
-                  autoCollapseSidebar: true,
-                  onEpisodeChanged: (episode) =>
-                      selections.add(episode.episodeId),
-                  playerBuilder: (_, _, episode) =>
-                      Text('画面 ${episode.episodeId}'),
-                ),
-              ),
-            ),
-          ),
-          details: details,
-          back: back,
-        ),
-      );
-      await tester.pumpAndSettle();
-      final player = tester.element(find.text('画面 e1'));
-      details.value = true;
-      await tester.pumpAndSettle();
-      expect(tester.element(find.text('画面 e1')), same(player));
-      Future<void> move(LogicalKeyboardKey key, String label) async {
-        await pressRemote(tester, key);
-        expect(
-          Focus.of(tester.element(find.text(label))).hasFocus,
-          isTrue,
-          reason: 'Expected focus on $label after ${key.keyLabel}',
-        );
-      }
-
-      const down = LogicalKeyboardKey.arrowDown;
-      const up = LogicalKeyboardKey.arrowUp;
-      await move(down, '简介');
-      await move(down, '正片');
-      await move(down, _season.episodes.first.displayTitle);
-      await move(up, '正片');
-      await pressRemote(tester, up); // Episode view toggle.
-      await move(up, '展开');
-      await move(up, '追番');
-      await move(down, '展开');
-      await pressRemote(tester);
-      expect(find.text('收起'), findsOneWidget);
-      await pressRemote(tester, down); // Episode view toggle.
-      await move(down, '正片');
-      await move(down, _season.episodes.first.displayTitle);
-      await move(down, _season.episodes[1].displayTitle);
-      expect(tester.element(find.text('画面 e1')), same(player));
-      expect(selections, isEmpty);
-      await pressRemote(tester);
-      expect(selections, ['e2']);
-      expect(back.goBack(), isTrue);
-      await tester.pumpAndSettle();
-      expect(find.text('画面 e2'), findsOneWidget);
-      expect(find.text('返回画面'), findsNothing);
-    },
-  );
-
-  testWidgets(
-    'PGC cast advances from the remote episode without changing local selection',
-    (tester) async {
-      final auth = _Auth();
-      addTearDown(auth.dispose);
-      final localSelections = <String>[];
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            pgcRepositoryProvider.overrideWithValue(_Repo()),
-            authRepositoryProvider.overrideWithValue(auth),
-          ],
-          child: InputTestApp(
-            home: Scaffold(
-              body: PgcScreen(
-                seasonId: 's1',
-                onEpisodeChanged: (episode) =>
-                    localSelections.add(episode.episodeId),
-                playerBuilder: (_, _, episode) =>
-                    Text('本地播放 ${episode.episodeId}'),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final commands = tester.widget<PlaybackPageCommands>(
-        find.byType(PlaybackPageCommands),
-      );
-      final episodes = commands.castingEpisodes!;
-      const request = CastMediaRequest(
-        episodeId: 'e1',
-        seasonId: 's1',
-        cid: '101',
-        quality: 64,
-      );
-      Future<String?> next(CastMediaRequest current) async =>
-          (await episodes.next(
-            current,
-            mode: PlaybackMode.continuous,
-            continuousPlayback: true,
-            videoContinuation: VideoContinuation(enabled: {}),
-            isCurrent: () => true,
-          ))?.request.episodeId;
-
-      expect(episodes.canPick(request), isTrue);
-      expect(await next(request), 'e2');
-      expect(
-        episodes.titleFor(
-          const CastMediaRequest(episodeId: 'e2', cid: null, quality: 64),
-        ),
-        '测试番剧 · 第 2 集 继续',
-      );
-      expect(
-        await next(
-          const CastMediaRequest(
-            episodeId: 'e2',
-            seasonId: 's1',
-            cid: '102',
-            quality: 64,
-          ),
-        ),
-        isNull,
-      );
-      expect(find.text('本地播放 e1'), findsOneWidget);
-      expect(localSelections, isEmpty);
-    },
-  );
-
   testWidgets('course player switches lessons and stops at a locked lesson', (
     tester,
   ) async {
@@ -241,8 +85,6 @@ void main() {
     );
     final auth = _Auth();
     addTearDown(auth.dispose);
-    final layout = ValueNotifier(const ResponsiveLayoutSettings.defaults());
-    addTearDown(layout.dispose);
     await tester.pumpWidget(
       ProviderScope(
         overrides: [
@@ -250,17 +92,11 @@ void main() {
           authRepositoryProvider.overrideWithValue(auth),
         ],
         child: InputTestApp(
-          home: ValueListenableBuilder(
-            valueListenable: layout,
-            builder: (context, value, child) =>
-                ResponsiveLayoutScope(settings: value, child: child!),
-            child: Scaffold(
-              body: PgcScreen(
-                course: true,
-                episodeId: 'e1',
-                playerBuilder: (_, _, episode) =>
-                    Text('播放 ${episode.episodeId}'),
-              ),
+          home: Scaffold(
+            body: PgcScreen(
+              course: true,
+              episodeId: 'e1',
+              playerBuilder: (_, _, episode) => Text('播放 ${episode.episodeId}'),
             ),
           ),
         ),
@@ -275,15 +111,6 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('pgc-episode-e2')));
     await tester.pumpAndSettle();
     expect(find.text('播放 e2'), findsOneWidget);
-    final pager = find.byKey(const ValueKey('pgc-info-swipe'));
-    final episodes = tester.state(find.byType(PgcEpisodePanel));
-    for (final width in [300.0, 420.0]) {
-      layout.value = layout.value.copyWith(playbackSidebarWidth: width);
-      await tester.pumpAndSettle();
-      expect(tester.getSize(pager).width, width);
-      expect(tester.state(find.byType(PgcEpisodePanel)), same(episodes));
-      expect(find.text('播放 e2'), findsOneWidget);
-    }
     await tester.tap(find.byKey(const ValueKey('pgc-episode-e3')));
     await tester.pumpAndSettle();
     expect(find.text('播放 e2'), findsNothing);
@@ -329,29 +156,25 @@ void main() {
     );
     await tester.pumpAndSettle();
     final state = tester.state(find.byType(_TrackedPlayer));
-    expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('收起影视信息'), findsNothing);
     layout.value = ResponsiveLayoutSettings(playbackSideBySideWidth: 900);
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('收起影视信息'), findsOneWidget);
     expect(tester.getSize(find.byType(_TrackedPlayer)).width, 520);
     final episodes = tester.state(find.byType(PgcEpisodePanel));
     final description = find.text(_season.description);
     expect(tester.widget<Text>(description).maxLines, 2);
-    layout.value = layout.value.copyWith(playbackSidebarWidth: 300);
-    await tester.pumpAndSettle();
-    expect(tester.getSize(find.byType(_TrackedPlayer)).width, 600);
     layout.value = layout.value.copyWith(
-      playbackSidebarWidth: 420,
       playbackSplitStyles: {PlaybackSplitPage.pgc: PlaybackSplitStyle.below},
     );
     await tester.pumpAndSettle();
     final player = find.byType(_TrackedPlayer);
-    expect(tester.getSize(player), const Size(480, 270));
+    expect(tester.getSize(player), const Size(520, 292.5));
     expect(
       tester.getTopLeft(find.text('测试番剧').first).dy,
-      greaterThanOrEqualTo(270),
+      greaterThanOrEqualTo(292.5),
     );
-    expect(tester.getTopLeft(find.text('选集')).dx, greaterThanOrEqualTo(480));
+    expect(tester.getTopLeft(find.text('选集')).dx, greaterThanOrEqualTo(520));
     expect(tester.state(find.byType(PgcEpisodePanel)), same(episodes));
     expect(tester.widget<Text>(description).maxLines, isNull);
     tester.view.physicalSize = const Size(899, 800);
@@ -362,10 +185,10 @@ void main() {
     expect(tester.widget<Text>(description).maxLines, isNull);
     await tester.tap(find.text('收起'));
     await tester.pumpAndSettle();
-    togglePlaybackInfo(tester, findPlaybackInfo('收起影视信息'));
+    await tester.tap(findMaterialTooltip('收起影视信息'));
     await tester.pumpAndSettle();
     expect(tester.getSize(player), const Size(900, 800));
-    togglePlaybackInfo(tester, findPlaybackInfo('展开影视信息'));
+    await tester.tap(findMaterialTooltip('展开影视信息'));
     await tester.pumpAndSettle();
     expect(tester.widget<Text>(description).maxLines, 2);
     tester
@@ -375,12 +198,12 @@ void main() {
     expect(tester.widget<Text>(description).maxLines, isNull);
     tester.view.physicalSize = const Size(899, 800);
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('收起影视信息'), findsNothing);
     expect(tester.widget<Text>(description).maxLines, isNull);
     layout.value = const ResponsiveLayoutSettings.defaults();
     tester.view.physicalSize = const Size(900, 800);
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('收起影视信息'), findsNothing);
     expect(tester.state(find.byType(_TrackedPlayer)), same(state));
     expect(created, 1);
     expect(disposed, 0);
@@ -715,7 +538,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+      expect(
+        findMaterialTooltip('收起影视信息'),
+        width >= 1000 ? findsOneWidget : findsNothing,
+      );
       final tiles = find.byWidgetPredicate(
         (widget) =>
             widget is InkWell &&
@@ -741,9 +567,9 @@ void main() {
       expect(find.text('收起'), findsOneWidget);
       expect(playerBuilds, before);
       if (width >= 1000) {
-        togglePlaybackInfo(tester, findPlaybackInfo('收起影视信息'));
+        await tester.tap(findMaterialTooltip('收起影视信息'));
         await tester.pumpAndSettle();
-        togglePlaybackInfo(tester, findPlaybackInfo('展开影视信息'));
+        await tester.tap(findMaterialTooltip('展开影视信息'));
         await tester.pumpAndSettle();
       }
       expect(playerBuilds, before);
@@ -861,7 +687,10 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+        expect(
+          findMaterialTooltip('收起影视信息'),
+          width >= 1000 ? findsOneWidget : findsNothing,
+        );
         final player = tester.state(find.byType(_TrackedPlayer));
         final intro = tester
             .widget<CustomScrollView>(find.byKey(const ValueKey('pgc-intro')))
@@ -928,7 +757,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+        expect(findMaterialTooltip('收起影视信息'), findsNothing);
         await tester.tap(find.byKey(const Key('keyboard-editor')));
         await tester.pumpAndSettle();
         final focus = FocusManager.instance.primaryFocus;
@@ -997,7 +826,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+      expect(
+        findMaterialTooltip('收起影视信息'),
+        width >= 1000 ? findsOneWidget : findsNothing,
+      );
       expect(commentBuilds, 0);
       final pager = find.byKey(const ValueKey('pgc-info-swipe'));
       final player = tester.state(find.byType(_TrackedPlayer));
@@ -1279,7 +1111,6 @@ void main() {
             body: PgcScreen(
               seasonId: 's1',
               episodeId: 'e3',
-              autoCollapseSidebar: true,
               playerBuilder: (_, _, _) {
                 playerCalls++;
                 return const SizedBox();
@@ -1291,10 +1122,6 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('会员专享'), findsWidgets);
-    expect(find.byKey(const ValueKey('pgc-tab-简介')), findsNothing);
-    await tester.tap(findMaterialTooltip('展开影视信息'));
-    await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('pgc-tab-简介')), findsOneWidget);
     expect(playerCalls, 0);
   });
 
@@ -1506,14 +1333,17 @@ void main() {
     for (final width in [999.0, 1000.0, 999.0]) {
       tester.view.physicalSize = Size(width, 800);
       await tester.pumpAndSettle();
-      expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+      expect(
+        findMaterialTooltip('收起影视信息'),
+        width >= 1000 ? findsOneWidget : findsNothing,
+      );
       expect(find.text('评论区已接入'), findsOneWidget);
       expect(created, 1);
       expect(disposed, 0);
     }
     tester.view.physicalSize = const Size(480, 800);
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('收起影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('收起影视信息'), findsNothing);
     expect(created, 1);
     expect(disposed, 0);
     expect(find.text('评论区已接入'), findsOneWidget);
@@ -1523,18 +1353,18 @@ void main() {
     expect(introScroll?.offset, 40);
     tester.view.physicalSize = const Size(1200, 450);
     await tester.pumpAndSettle();
-    togglePlaybackInfo(tester, findPlaybackInfo('收起影视信息'));
+    await tester.tap(findMaterialTooltip('收起影视信息'));
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('展开影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('展开影视信息'), findsOneWidget);
     tester.view.physicalSize = const Size(999, 450);
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('展开影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('展开影视信息'), findsNothing);
     tester.view.physicalSize = const Size(1000, 450);
     await tester.pumpAndSettle();
-    expect(findPlaybackInfo('展开影视信息'), findsOneWidget);
+    expect(findMaterialTooltip('展开影视信息'), findsOneWidget);
     expect(created, 1);
     expect(disposed, 0);
-    togglePlaybackInfo(tester, findPlaybackInfo('展开影视信息'));
+    await tester.tap(findMaterialTooltip('展开影视信息'));
     await tester.pumpAndSettle();
     expect(findMaterialTooltip('切换为正序'), findsOneWidget);
     expect(introScroll?.offset, 40);

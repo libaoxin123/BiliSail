@@ -186,7 +186,7 @@ final class _Transport implements ApiTransport {
     ApiCancellation? cancellation,
   }) async {
     uris.add(uri);
-    if (uri.path.endsWith('/created/list-all')) {
+    if (uri.path.endsWith('/space/v2')) {
       return ApiHttpResponse(
         200,
         Uint8List.fromList(
@@ -194,9 +194,9 @@ final class _Transport implements ApiTransport {
             jsonEncode({
               'code': 0,
               'data': {
-                'list': [
-                  {'id': '42', 'attr': 0},
-                ],
+                'default_folder': {
+                  'folder_detail': {'id': '42'},
+                },
               },
             }),
           ),

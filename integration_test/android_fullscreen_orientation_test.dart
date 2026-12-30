@@ -180,9 +180,7 @@ void main() {
                     detail: live ? null : _detail,
                     part: live ? null : _detail.parts.first,
                     target: live ? const LivePlaybackTarget('12') : null,
-                    settings: const AppSettings.defaults(
-                      swipeVolumeTarget: SwipeVolumeTarget.player,
-                    ),
+                    settings: const AppSettings.defaults(),
                     onToggleComments: () {},
                     window: window,
                   ),

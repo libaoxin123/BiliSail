@@ -1,5 +1,4 @@
 import 'user.dart';
-import 'recommendation_card.dart';
 import 'recommendation_source.dart';
 import 'video_access.dart';
 import 'recommendation_playback_context.dart';
@@ -25,12 +24,10 @@ final class VideoId {
 final class VideoSummary {
   const VideoSummary({
     required this.id,
-    this.aid,
     required this.title,
     required this.coverUrl,
     required this.author,
     required this.duration,
-    this.cover43Url,
     this.playCount,
     this.likeCount,
     this.categoryName,
@@ -41,19 +38,15 @@ final class VideoSummary {
     this.authorId,
     this.recommendationReason,
     this.recommendationFeedback,
-    this.recommendationCard,
     this.recommendationTarget,
     this.recommendationPlayback,
     this.previewCid,
-    this.partCount,
     this.access = const VideoAccess(),
   });
 
   final VideoId id;
-  final String? aid;
   final String title;
   final String coverUrl;
-  final Uri? cover43Url;
   final String author;
   final Duration duration;
   final int? playCount;
@@ -66,13 +59,11 @@ final class VideoSummary {
   final UserId? authorId;
   final String? recommendationReason;
   final RecommendationFeedback? recommendationFeedback;
-  final RecommendationCard? recommendationCard;
   final RecommendationTarget? recommendationTarget;
   final RecommendationPlaybackContext? recommendationPlayback;
 
   /// Optional page ID already supplied by a list, avoiding a detail read.
   final String? previewCid;
-  final int? partCount;
   final VideoAccess access;
 }
 
@@ -87,34 +78,20 @@ enum RecommendationTargetKind {
 }
 
 final class RecommendationTarget {
-  const RecommendationTarget({
-    required this.kind,
-    this.id = '',
-    this.url,
-    this.story = false,
-    this.storyAid,
-  });
-  final bool story;
-  final String? storyAid;
+  const RecommendationTarget({required this.kind, this.id = '', this.url});
   final RecommendationTargetKind kind;
   final String id;
   final Uri? url;
 }
 
-enum RecommendationFeedbackTarget { content, uploader }
-
-/// Recommendation context and selected feedback, kept in memory.
+/// Opaque recommendation context returned by the Web feed, kept in memory.
 final class RecommendationFeedback {
   const RecommendationFeedback({
     required this.aid,
     required this.goto,
     required this.trackId,
     required this.ownerMid,
-    this.source = RecommendationSource.web,
-    this.target = RecommendationFeedbackTarget.content,
-  }) : assert(source != RecommendationSource.app),
-       videoSpmid = null,
-       fromSpmid = '',
+  }) : source = RecommendationSource.web,
        reasons = const [],
        selectedReason = null,
        identityRevision = 0;
@@ -125,57 +102,18 @@ final class RecommendationFeedback {
     required this.identityRevision,
     this.selectedReason,
     this.goto = 'av',
-    this.trackId = '',
-    this.videoSpmid,
-    this.fromSpmid = '',
   }) : source = RecommendationSource.app,
-       target = selectedReason?.target ?? RecommendationFeedbackTarget.content,
+       trackId = '',
        reasons = List.unmodifiable(reasons);
   final String aid, goto, trackId, ownerMid;
-  final String? videoSpmid;
-  final String fromSpmid;
   final RecommendationSource source;
-  final RecommendationFeedbackTarget target;
   final List<RecommendationFeedbackReason> reasons;
   final RecommendationFeedbackReason? selectedReason;
   final int identityRevision;
-
-  RecommendationFeedbackReason? get _uploaderReason => reasons
-      .where((reason) => reason.target == RecommendationFeedbackTarget.uploader)
-      .firstOrNull;
-
-  bool get supportsUploaderFeedback => source == RecommendationSource.app
-      ? _uploaderReason != null
-      : UserId.tryParse(ownerMid) != null;
-
-  RecommendationFeedback? selectUploader() {
-    if (source == RecommendationSource.app) {
-      final reason = _uploaderReason;
-      return reason == null ? null : selectReason(reason);
-    }
-    if (!supportsUploaderFeedback) return null;
-    return RecommendationFeedback(
-      aid: aid,
-      goto: goto,
-      trackId: trackId,
-      ownerMid: ownerMid,
-      source: source,
-      target: RecommendationFeedbackTarget.uploader,
-    );
-  }
-
   RecommendationFeedback selectReason(RecommendationFeedbackReason reason) {
-    final matchingReason = reasons
-        .where(
-          (item) =>
-              item.id == reason.id &&
-              item.kind == reason.kind &&
-              item.tagId == reason.tagId &&
-              item.mid == reason.mid &&
-              item.rid == reason.rid,
-        )
-        .firstOrNull;
-    if (matchingReason == null) {
+    if (!reasons.any(
+      (item) => item.id == reason.id && item.kind == reason.kind,
+    )) {
       throw ArgumentError('Unknown recommendation feedback reason');
     }
     return RecommendationFeedback.app(
@@ -184,10 +122,7 @@ final class RecommendationFeedback {
       ownerMid: ownerMid,
       reasons: reasons,
       identityRevision: identityRevision,
-      selectedReason: matchingReason,
-      trackId: trackId,
-      videoSpmid: videoSpmid,
-      fromSpmid: fromSpmid,
+      selectedReason: reason,
     );
   }
 }
@@ -199,16 +134,9 @@ final class RecommendationFeedbackReason {
     required this.id,
     required this.name,
     required this.kind,
-    this.target = RecommendationFeedbackTarget.content,
-    this.mid,
-    this.rid,
-    this.tagId,
-    this.toast,
   });
   final String id, name;
-  final String? mid, rid, tagId, toast;
   final RecommendationFeedbackReasonKind kind;
-  final RecommendationFeedbackTarget target;
 }
 
 final class VideoPart {
@@ -258,9 +186,7 @@ final class VideoDetail {
     this.authorMid,
     this.likeCount,
     this.coinCount,
-    this.coinLimit = 2,
     this.favoriteCount,
-    this.shareCount,
     this.replyCount,
     this.collection,
     this.staff = const [],
@@ -275,9 +201,7 @@ final class VideoDetail {
   final String? authorMid;
   final int? likeCount;
   final int? coinCount;
-  final int coinLimit;
   final int? favoriteCount;
-  final int? shareCount;
   final int? replyCount;
   final VideoCollection? collection;
   final List<VideoStaffMember> staff;
@@ -303,15 +227,9 @@ final class VideoCollectionEntry {
     required this.title,
     required this.parts,
     this.duration,
-    this.aid,
-    this.coverUrl,
-    this.author,
-    this.description,
   });
   final VideoId id;
   final String title;
   final List<VideoPart> parts;
   final Duration? duration;
-  final String? aid, author, description;
-  final Uri? coverUrl;
 }

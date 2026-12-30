@@ -12,7 +12,6 @@ class HdrVideoChannel {
   HdrVideoChannel(flutter::BinaryMessenger* messenger,
                   std::function<HWND(int64_t)> resolve_view);
   ~HdrVideoChannel();
-  void DisplayChanged();
 
  private:
   struct State;

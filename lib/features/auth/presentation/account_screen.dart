@@ -1,14 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-import '../../../core/presentation/television_scope.dart';
 import '../../../core/presentation/workspace_activity.dart';
 import '../../../domain/app_failure.dart';
 import '../../../domain/user.dart';
-import '../../../shared/ui/app_transitions.dart';
 import '../../../shared/ui/network_avatar.dart';
-import '../../../shared/ui/page_tab_style.dart';
-import '../../../shared/ui/page_toolbar.dart';
 import '../../../shared/ui/paging_tab_strip.dart';
 import '../../../shared/ui/retained_tab_view.dart';
 import '../../../shared/ui/scroll_collapsing_header.dart';
@@ -17,8 +13,6 @@ import '../application/account_overview_controller.dart';
 import '../application/auth_controller.dart';
 import '../domain/account_overview.dart';
 import '../domain/auth_repository.dart';
-import 'app_client_label.dart';
-import 'sign_out_confirmation.dart';
 
 enum AccountContentTab {
   history,
@@ -45,12 +39,10 @@ class AccountScreen extends ConsumerStatefulWidget {
     required this.onLogin,
     required this.contentBuilder,
     this.onNavigate,
-    this.showSettings = false,
     this.initialTab,
     this.onTabChanged,
   });
 
-  final bool showSettings;
   final VoidCallback onLogin;
   final AccountContentBuilder contentBuilder;
   final ValueChanged<String>? onNavigate;
@@ -77,7 +69,7 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
         auth: auth,
         overview: overview,
         onLogin: () => widget.onLogin(),
-        onLogout: () => confirmSignOut(context, ref),
+        onLogout: () => ref.read(authControllerProvider.notifier).signOut(),
         onRetry: () => ref.invalidate(accountOverviewProvider),
         onOpenProfile: id == null || widget.onNavigate == null
             ? null
@@ -105,94 +97,57 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
     widget.onTabChanged?.call(tab);
   }
 
-  Widget _tabStrip(BuildContext context, {required bool tv}) {
-    final theme = Theme.of(context);
-    final integrated = PageToolbarLeading.integratedOf(context);
-    final strip = ContentTransition.arrival(
-      part: ArrivalPart.header,
-      child: ScrollConfiguration(
-        behavior: const SmoothScrollBehavior(horizontalMouseWheel: true),
-        child: SingleChildScrollView(
-          key: const ValueKey('account-tab-strip'),
-          scrollDirection: Axis.horizontal,
-          padding: EdgeInsets.symmetric(horizontal: integrated ? 16 : 8),
-          child: PagingTabStrip<AccountContentTab>(
-            tabs: AccountContentTab.values,
-            focusNodeFor: tv ? ScrollHeaderLayout.tabFocus : null,
-            value: _selected,
-            onSelected: _select,
-            progress: _progress,
-            itemKey: (tab) => ValueKey('account-tab-${tab.name}'),
-            labelBuilder: (context, tab) => Text(tab.label),
-            spacing: integrated ? 1 : 0,
-            filledSelection: integrated,
-            fullWidthIndicator: !integrated,
-            unselectedColor: theme.colorScheme.onSurfaceVariant,
-            buttonStyle: integrated
-                ? PageTabStyle.integratedButtonStyle(context)
-                : TextButton.styleFrom(
-                    minimumSize: Size(0, tv ? 48 : 44),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 12,
-                    ),
-                    textStyle: theme.textTheme.bodyMedium?.copyWith(
-                      fontWeight: FontWeight.w500,
-                    ),
-                  ),
-          ),
-        ),
-      ),
-    );
-    if (!integrated) return strip;
-    return Align(
-      alignment: PageToolbarLeading.centerTabsOf(context)
-          ? Alignment.center
-          : Alignment.centerLeft,
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minHeight: PageTabStyle.integratedBarHeight,
-        ),
-        child: strip,
-      ),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     final auth = ref.watch(authControllerProvider);
     final overview = ref.watch(accountOverviewProvider);
     final theme = Theme.of(context);
-    final tv = TelevisionScope.active(context);
     return SafeArea(
-      bottom: false,
       child: ScrollHeaderLayout(
-        enabled: !tv && ScrollHeaderRegion.isEnabled(context),
-        remoteTab: tv ? _selected : null,
+        enabled: ScrollHeaderRegion.isEnabled(context),
         header: Material(
           key: const ValueKey('account-collapsing-profile'),
           color: theme.colorScheme.surface,
-          child: Row(
-            children: [
-              Expanded(child: _profileBar(auth, overview)),
-              if (widget.showSettings)
-                IconButton(
-                  key: const ValueKey('account-open-settings'),
-                  tooltip: '设置',
-                  icon: const Icon(Icons.settings_outlined),
-                  onPressed: () => widget.onNavigate?.call('/settings'),
-                ),
-            ],
-          ),
+          child: _profileBar(auth, overview),
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Material(
               color: theme.colorScheme.surface,
-              child: _tabStrip(context, tv: tv),
+              child: ScrollConfiguration(
+                behavior: const SmoothScrollBehavior(
+                  horizontalMouseWheel: true,
+                ),
+                child: SingleChildScrollView(
+                  key: const ValueKey('account-tab-strip'),
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: PagingTabStrip<AccountContentTab>(
+                    tabs: AccountContentTab.values,
+                    value: _selected,
+                    onSelected: _select,
+                    progress: _progress,
+                    itemKey: (tab) => ValueKey('account-tab-${tab.name}'),
+                    labelBuilder: (context, tab) => Text(tab.label),
+                    spacing: 0,
+                    fullWidthIndicator: true,
+                    unselectedColor: theme.colorScheme.onSurfaceVariant,
+                    buttonStyle: TextButton.styleFrom(
+                      minimumSize: const Size(0, 44),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 12,
+                      ),
+                      textStyle: theme.textTheme.bodyMedium?.copyWith(
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
             ),
-            const Divider(height: 1),
+            const Divider(),
             Expanded(
               child: RetainedTabView<AccountContentTab>(
                 tabs: AccountContentTab.values,
@@ -200,18 +155,11 @@ class _AccountScreenState extends ConsumerState<AccountScreen> {
                 onChanged: _select,
                 progress: _progress,
                 viewKey: const ValueKey('account-content-pages'),
-                // Reset private list state and focus together, while keeping
-                // the local download view across login and logout.
-                pageBuilder: (context, tab, active) => KeyedSubtree(
-                  key: tab == AccountContentTab.downloads
-                      ? null
-                      : ValueKey((auth.isSignedIn, auth.mid)),
-                  child: _AccountTabContent(
-                    key: ValueKey('account-content-${tab.name}'),
-                    tab: tab,
-                    active: active,
-                    builder: widget.contentBuilder,
-                  ),
+                pageBuilder: (context, tab, active) => _AccountTabContent(
+                  key: ValueKey('account-content-${tab.name}'),
+                  tab: tab,
+                  active: active,
+                  builder: widget.contentBuilder,
                 ),
               ),
             ),
@@ -384,8 +332,6 @@ class _AccountProfileBar extends StatelessWidget {
                   ],
                 ],
               ),
-              if (auth.message case final message? when signedIn)
-                Text(message, style: theme.textTheme.bodySmall),
               if (signedIn && !wide) ...[
                 const SizedBox(height: 4),
                 Wrap(
@@ -446,31 +392,14 @@ class _AccountIdentity extends StatelessWidget {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Row(
-                      children: [
-                        Flexible(
-                          child: Tooltip(
-                            message: signedIn ? auth.userName ?? '我的账号' : '未登录',
-                            child: Text(
-                              signedIn ? auth.userName ?? '我的账号' : '未登录',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.titleMedium,
-                            ),
-                          ),
-                        ),
-                        if (signedIn) ...[
-                          const SizedBox(width: 8),
-                          Flexible(
-                            child: Text(
-                              auth.clientLabel,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: theme.textTheme.bodySmall,
-                            ),
-                          ),
-                        ],
-                      ],
+                    Tooltip(
+                      message: signedIn ? auth.userName ?? '我的账号' : '未登录',
+                      child: Text(
+                        signedIn ? auth.userName ?? '我的账号' : '未登录',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium,
+                      ),
                     ),
                     const SizedBox(height: 3),
                     if (signedIn) ...[

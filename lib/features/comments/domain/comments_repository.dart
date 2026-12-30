@@ -1,16 +1,9 @@
 import '../../../domain/user.dart';
-import '../../../domain/content_filter.dart';
 import '../../../domain/request_cancellation.dart';
 import 'comment_composer.dart';
 import '../../../domain/content_link.dart';
 
-enum CommentSort {
-  hot,
-  latest,
-
-  /// Only available within a reply thread.
-  earliest,
-}
+enum CommentSort { hot, latest }
 
 enum CommentVisibility { unknown, normal, restricted }
 
@@ -48,7 +41,6 @@ final class CommentEntry {
     this.emotes = const {},
     this.mentionedUsers = const {},
     this.linkTitles = const {},
-    this.hasGoodsLink = false,
     this.pictures = const [],
     this.visibility = CommentVisibility.unknown,
     this.submissionMessage,
@@ -67,7 +59,6 @@ final class CommentEntry {
   final Map<String, Uri> emotes;
   final Map<String, UserId> mentionedUsers;
   final Map<String, String> linkTitles;
-  final bool hasGoodsLink;
   final List<Uri> pictures;
   final String id, author, message;
   final Uri? avatarUrl;
@@ -79,12 +70,6 @@ final class CommentEntry {
   final bool isPinned, isUpPinned, isUpAuthor, upLiked, upReplied;
   final String? rootId, parentId;
   final List<CommentEntry> replies;
-  bool blockedBy(ContentFilter filter) =>
-      filter.matches(message) ||
-      filter.blockGoods &&
-          (hasGoodsLink ||
-              message.contains('https://gaoneng.bilibili.com/tetris'));
-
   CommentEntry withLike(bool value) => _copy(
     likes: (likeCount + (value ? 1 : -1)).clamp(0, 1 << 31),
     liked: value,
@@ -119,7 +104,6 @@ final class CommentEntry {
     emotes: emotes,
     mentionedUsers: mentionedUsers,
     linkTitles: linkTitles,
-    hasGoodsLink: hasGoodsLink,
     pictures: pictures,
     avatarUrl: avatarUrl,
     authorId: authorId,
@@ -168,17 +152,12 @@ abstract interface class CommentsRepository {
     RequestCancellation cancellation, {
     String? cursor,
   });
-
-  /// Earliest uses forward pages starting at 1. A null sort continues from
-  /// the page of a message jump. Hot and latest use the previous cursor.
   Future<CommentPage> replies(
     String oid,
-    CommentEntry thread,
+    String rootId,
     int page,
-    RequestCancellation cancellation, {
-    required CommentSort? sort,
-    String? cursor,
-  });
+    RequestCancellation cancellation,
+  );
   Future<void> like(
     String oid,
     String id,

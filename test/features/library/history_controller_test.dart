@@ -126,74 +126,6 @@ void main() {
     await settle();
   }
 
-  test('return refresh keeps the query and replaces the old cursor only on success', () async {
-    final controller = container.read(historyProvider.notifier);
-    await controller.refreshOnReturn();
-    await loaded();
-    expect(repository.calls, hasLength(1));
-    final search = controller.search('进度');
-    repository.calls.last.result.complete(
-      WatchHistoryPage([entry('1')], hasMore: true, nextCursor: 'first'),
-    );
-    await search;
-    final old = container.read(historyProvider).items;
-    final pending = controller.refreshOnReturn();
-    await controller.refreshOnReturn();
-    await controller.loadMore();
-    expect(repository.calls, hasLength(3));
-    expect(repository.calls.last.keyword, '进度');
-    expect(repository.calls.last.cursor, isNull);
-    expect(container.read(historyProvider).items, same(old));
-    repository.calls.last.result.completeError(
-      const AppFailure(AppFailureKind.network, '离线'),
-    );
-    await pending;
-    expect(container.read(historyProvider).items, same(old));
-    final paging = controller.loadMore();
-    final oldPage = repository.calls.last;
-    expect(oldPage.cursor, 'first');
-    final refresh = controller.refreshOnReturn();
-    expect(oldPage.cancellation.isCancelled, isTrue);
-    repository.calls.last.result.complete(
-      WatchHistoryPage([entry('2')], hasMore: true, nextCursor: 'first'),
-    );
-    await refresh;
-    oldPage.result.complete(WatchHistoryPage([entry('3')], hasMore: false));
-    await paging;
-    final state = container.read(historyProvider);
-    expect(state.refreshing, isFalse);
-    expect(state.items.requireValue.single.part?.cid, '2');
-    expect(state.hasMore, isTrue);
-  });
-
-  test(
-    'return refresh never revives deleted history or interrupts a write',
-    () async {
-      await loaded();
-      final controller = container.read(historyProvider.notifier);
-      final pending = controller.refreshOnReturn();
-      final read = repository.calls.last;
-      final deletion = controller.delete(
-        container.read(historyProvider).items.requireValue.first,
-      );
-      await controller.refreshOnReturn();
-      expect(read.cancellation.isCancelled, isTrue);
-      expect(repository.calls, hasLength(2));
-      repository.writes.single.result.complete();
-      expect(await deletion, isTrue);
-      read.result.complete(WatchHistoryPage([entry('1')], hasMore: false));
-      await pending;
-      expect(
-        container
-            .read(historyProvider)
-            .items
-            .requireValue
-            .map((e) => e.part?.cid),
-        ['2', '3'],
-      );
-    },
-  );
-
   test(
     'mixed business identities stay distinct and delete by server kid',
     () async {
@@ -498,9 +430,7 @@ void main() {
       },
     );
     test(
-      clear
-          ? 'uncertain clear only blocks another clear until a successful refresh'
-          : 'uncertain delete allows a manual retry without a refresh',
+      '${clear ? 'clear' : 'delete'} uncertain outcome requires a successful refresh',
       () async {
         await loaded();
         final pending = write();
@@ -516,32 +446,9 @@ void main() {
           container.read(historyProvider).items.requireValue,
           hasLength(3),
         );
-        final controller = container.read(historyProvider.notifier);
-        if (!clear) {
-          expect(container.read(historyProvider).writeUncertain, false);
-          expect(repository.writes, hasLength(1));
-          final retry = write();
-          expect(repository.writes, hasLength(2));
-          repository.writes.last.result.complete();
-          expect(await retry, true);
-          return;
-        }
         await expectLater(write(), throwsA(isA<HistoryWriteUncertain>()));
         expect(repository.writes, hasLength(1));
-        final delete = controller.delete(
-          container.read(historyProvider).items.requireValue.first,
-        );
-        expect(repository.writes, hasLength(2));
-        repository.writes.last.result.complete();
-        expect(await delete, true);
-        expect(container.read(historyProvider).writeUncertain, true);
-        final page = controller.loadMore();
-        expect(repository.calls.last.cursor, 'first');
-        repository.calls.last.result.complete(
-          WatchHistoryPage([entry('4')], hasMore: false),
-        );
-        await page;
-        expect(container.read(historyProvider).writeUncertain, true);
+        final controller = container.read(historyProvider.notifier);
         final failed = controller.refresh();
         repository.calls.last.result.completeError(
           const AppFailure(AppFailureKind.network, '网络错误'),

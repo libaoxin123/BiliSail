@@ -74,10 +74,6 @@ class ApiVideoRepository
                       id: VideoId(entry.bvid),
                       title: entry.title,
                       duration: entry.duration,
-                      aid: entry.aid,
-                      coverUrl: entry.coverUrl,
-                      author: entry.ownerName,
-                      description: entry.description,
                       parts: entry.pages
                           .map(
                             (p) => VideoPart(
@@ -107,9 +103,7 @@ class ApiVideoRepository
       ),
       likeCount: detail.likeCount,
       coinCount: detail.coinCount,
-      coinLimit: detail.coinLimit,
       favoriteCount: detail.favoriteCount,
-      shareCount: detail.shareCount,
       summary: VideoSummary(
         id: VideoId(detail.bvid),
         access: mapVideoAccess(detail.access),

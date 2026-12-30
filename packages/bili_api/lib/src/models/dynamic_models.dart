@@ -1,14 +1,6 @@
 import '../models.dart';
 
-enum ApiDynamicTextKind {
-  plain,
-  emoji,
-  mention,
-  topic,
-  link,
-  pictures,
-  lottery,
-}
+enum ApiDynamicTextKind { plain, emoji, mention, topic, link, pictures }
 
 enum ApiDynamicCardKind {
   article,
@@ -71,13 +63,11 @@ final class ApiDynamicContentCard {
     this.url,
     this.actionLabel = '',
     this.actionUrl,
-    this.lotteryPrize,
     this.reservation,
   });
   final ApiDynamicCardKind kind;
   final String title, description, detail, badge, actionLabel;
   final Uri? coverUrl, url, actionUrl;
-  final ({String text, Uri? url})? lotteryPrize;
   final ApiDynamicReservation? reservation;
 }
 
@@ -121,9 +111,6 @@ final class ApiDynamicPost {
     this.publishText = '',
     this.actionText = '',
     this.text = '',
-    this.descriptionText = '',
-    this.opusSummary = '',
-    this.hasGoods = false,
     this.topic,
     this.badge = '',
     this.notice = '',
@@ -162,8 +149,6 @@ final class ApiDynamicPost {
       publishText,
       actionText,
       text,
-      descriptionText,
-      opusSummary,
       typeLabel,
       linkTitle,
       linkDescription;
@@ -184,7 +169,6 @@ final class ApiDynamicPost {
   final int? repostCount, commentCount, likeCount;
   final String? commentOid;
   final int? commentType;
-  final bool hasGoods;
   final bool unavailable,
       pinned,
       onlySelf,

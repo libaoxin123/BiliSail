@@ -1,9 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'television_form_field.dart';
-
 import '../../domain/playback_rates.dart';
-import '../../core/presentation/television_scope.dart';
 import 'app_dialog.dart';
 
 class PlaybackRateOptionsSetting extends StatefulWidget {
@@ -40,13 +37,6 @@ class _PlaybackRateOptionsSettingState
     }
   }
 
-  void _remove(double rate) {
-    _save([
-      for (final value in widget.rates)
-        if (value != rate) value,
-    ]);
-  }
-
   Future<void> _add() async {
     final rate = await showAppDialog<double>(
       context: context,
@@ -74,25 +64,20 @@ class _PlaybackRateOptionsSettingState
           crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             for (final rate in widget.rates)
-              if (TelevisionScope.active(context) &&
-                  !PlaybackRates.requiredValues.contains(rate))
-                OutlinedButton.icon(
-                  onPressed: _saving ? null : () => _remove(rate),
-                  icon: const Icon(Icons.close),
-                  label: Text('删除 ${rate}x'),
-                )
-              else
-                InputChip(
-                  label: Text('${rate}x'),
-                  avatar: PlaybackRates.requiredValues.contains(rate)
-                      ? const Icon(Icons.lock_outline, size: 16)
-                      : null,
-                  deleteButtonTooltipMessage: '删除 ${rate}x',
-                  onDeleted:
-                      _saving || PlaybackRates.requiredValues.contains(rate)
-                      ? null
-                      : () => _remove(rate),
-                ),
+              InputChip(
+                label: Text('${rate}x'),
+                avatar: PlaybackRates.requiredValues.contains(rate)
+                    ? const Icon(Icons.lock_outline, size: 16)
+                    : null,
+                deleteButtonTooltipMessage: '删除 ${rate}x',
+                onDeleted:
+                    _saving || PlaybackRates.requiredValues.contains(rate)
+                    ? null
+                    : () => _save([
+                        for (final value in widget.rates)
+                          if (value != rate) value,
+                      ]),
+              ),
             OutlinedButton.icon(
               onPressed:
                   _saving || widget.rates.length >= PlaybackRates.maxOptions
@@ -160,8 +145,7 @@ class _AddPlaybackRateDialogState extends State<_AddPlaybackRateDialog> {
     content: SingleChildScrollView(
       child: Form(
         key: _form,
-        child: adaptiveTextFormField(
-          context,
+        child: TextFormField(
           controller: _input,
           autofocus: true,
           keyboardType: const TextInputType.numberWithOptions(decimal: true),

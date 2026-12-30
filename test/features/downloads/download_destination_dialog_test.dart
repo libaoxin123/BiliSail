@@ -5,7 +5,6 @@ import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:bilisail/app/theme.dart';
-import 'package:bilisail/core/presentation/television_scope.dart';
 import 'package:bilisail/features/downloads/application/download_controller.dart';
 import 'package:bilisail/features/downloads/data/android_public_download_storage.dart';
 import 'package:bilisail/features/downloads/presentation/download_destination_dialog.dart';
@@ -34,7 +33,6 @@ Future<void> _pump(
   WidgetTester tester, {
   required void Function(bool) onResult,
   bool force = false,
-  bool television = false,
   bool dark = false,
   Size size = const Size(390, 844),
   double textScale = 1,
@@ -59,19 +57,11 @@ Future<void> _pump(
           builder: (context, child) => MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(textScale)),
-            child: TelevisionScope(
-              enabled: television,
-              safeInsetPercent: 0,
-              economy: false,
-              chooseMode: null,
-              offerMode: null,
-              child: child!,
-            ),
+            child: child!,
           ),
           home: Scaffold(
             body: Consumer(
               builder: (context, ref, _) => TextButton(
-                autofocus: television,
                 onPressed: () async => onResult(
                   await chooseDownloadDestination(context, ref, force: force),
                 ),
@@ -83,12 +73,7 @@ Future<void> _pump(
       ),
     ),
   );
-  if (television) {
-    await tester.pumpAndSettle();
-    await tester.sendKeyEvent(LogicalKeyboardKey.enter);
-  } else {
-    await tester.tap(find.text('选择下载位置'));
-  }
+  await tester.tap(find.text('选择下载位置'));
   await tester.pumpAndSettle();
 }
 
@@ -101,7 +86,7 @@ Future<void> _openDownloads(WidgetTester tester) async {
 
 void main() {
   late List<MethodCall> calls;
-  late bool remembered, granted, paged;
+  late bool remembered, granted;
   late Future<Object?> Function(MethodCall) choose;
 
   setUpAll(() async {
@@ -120,25 +105,10 @@ void main() {
     calls = [];
     remembered = false;
     granted = true;
-    paged = false;
     choose = (_) async => null;
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, (call) async {
           calls.add(call);
-          if (paged && call.method == 'listDirectories') {
-            final args = call.arguments as Map<Object?, Object?>;
-            if (args['directory'] == _root) {
-              return {
-                ..._listing(_root),
-                if (args['offset'] == 0)
-                  'truncated': true
-                else
-                  'folders': [
-                    {'path': '$_root/next', 'name': '下一组目录'},
-                  ],
-              };
-            }
-          }
           return switch (call.method) {
             'hasDestination' => remembered,
             'requestAccess' => granted,
@@ -157,48 +127,6 @@ void main() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(_channel, null);
   });
-
-  testWidgets(
-    'TV denial, reauthorization, paging and Back never commit a folder',
-    (tester) async {
-      bool? result;
-      granted = false;
-      paged = true;
-      await _pump(
-        tester,
-        television: true,
-        size: const Size(960, 540),
-        onResult: (value) => result = value,
-      );
-      Future<void> key(LogicalKeyboardKey key) async {
-        await tester.sendKeyEvent(key);
-        await tester.pumpAndSettle();
-      }
-
-      expect(find.text('重新授权'), findsOneWidget);
-      granted = true;
-      await key(LogicalKeyboardKey.enter);
-      expect(find.text('内部存储'), findsOneWidget);
-      await key(LogicalKeyboardKey.enter);
-      expect(find.text('下一页'), findsOneWidget);
-      await key(LogicalKeyboardKey.arrowDown);
-      await key(LogicalKeyboardKey.enter);
-      expect(find.text('下一组目录'), findsOneWidget);
-      expect(calls.last.arguments, {
-        'directory': _root,
-        'offset': 24,
-        'limit': 24,
-      });
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('内部存储'), findsOneWidget);
-      expect(result, isNull);
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(result, isFalse);
-      expect(calls.where((call) => call.method == 'choose'), isEmpty);
-    },
-  );
 
   testWidgets(
     'cancellation leaves destination unchanged and no default is offered',

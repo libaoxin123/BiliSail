@@ -1,17 +1,4 @@
-import 'dart:math' as math;
-
-import '../playback_cache_limits.dart';
-import '../android_audio_output.dart';
-import 'dolby_audio_output.dart';
 import 'player_contract.dart';
-
-String? androidDecoderMime(String? codec) =>
-    switch (codec?.toLowerCase().split('.').first) {
-      'avc1' || 'avc3' || 'h264' => 'video/avc',
-      'hev1' || 'hvc1' || 'hevc' => 'video/hevc',
-      'av01' || 'av1' => 'video/av01',
-      _ => null,
-    };
 
 /// In-memory preparation plan. Never serialize media addresses or headers.
 final class ValidatedSource {
@@ -24,7 +11,6 @@ final class ValidatedSource {
     this.audioOnly = false,
     this.silent = false,
     this.live = false,
-    this.preferAndroidUnderlay = false,
   });
 
   final ResolvedMediaSource source;
@@ -32,60 +18,6 @@ final class ValidatedSource {
   final MediaTrack media;
   final MediaTrack? audio;
   final bool requiresVideo, audioOnly, silent, live;
-  // Keep the host preference even when the producer must remain gpu-next
-  // or Media3. A rejected Dolby probe must never force mpv into direct SDR.
-  final bool preferAndroidUnderlay;
-
-  // Decoding to the video layer is independent of mpv's audio processing.
-  // Keep Dolby candidates on their own Media3 -> gpu-next path.
-  bool get canDirectAndroidHdr =>
-      preferAndroidUnderlay &&
-      source is DashPairSource &&
-      audio != null &&
-      media.isHdr &&
-      !media.isDolbyVision &&
-      !isDolbyDigitalPlus(audio?.codec) &&
-      androidDecoderMime(media.codec) == 'video/hevc';
-
-  // The optional Media3 comparison is restricted to known local pairs.
-  bool get canProbeAndroidHdr =>
-      canDirectAndroidHdr &&
-      media.uri.scheme == 'file' &&
-      audio?.uri.scheme == 'file' &&
-      audio?.codec?.split('.').first == 'mp4a' &&
-      options.audioGainDb == 0 &&
-      options.androidAudioOutput == defaultAndroidAudioOutput;
-
-  /// A single mpv EDL has one set of HTTP options. Size both streams for
-  /// the faster track, with independent offsets managed by each reader.
-  ({int initialBytes, int requestBytes})? get vodHttpRanges {
-    if (live || source is ManifestSource) return null;
-    int? bandwidth;
-    for (final track in [media, ?audio]) {
-      if (track.uri.scheme == 'http' || track.uri.scheme == 'https') {
-        bandwidth = math.max(bandwidth ?? 0, track.bandwidth ?? 0);
-      }
-    }
-    if (bandwidth == null) return null;
-
-    // At normal speed, 16 seconds is twice the numeric bitrate in bit/s.
-    // Probe with a shorter window, then let the transport continue at the
-    // steady size. Respect a shorter media cache window (e.g. previews).
-    const mib = 1024 * 1024;
-    const minimumBitrate = 204800;
-    final bytesPerSecond = math.max(minimumBitrate, bandwidth) / 8;
-    final budget =
-        (options.cacheLimits ?? defaultVodCacheLimits).forwardMiB * mib;
-    final rate = options.requestedBufferAhead == null ? options.rate : 1.0;
-    final seconds = math.min(16.0, options.maxBufferAhead.inMicroseconds / 1e6);
-    final requestBytes = (bytesPerSecond * seconds * rate)
-        .clamp(400 * 1024, budget)
-        .round();
-    final initialBytes = (bytesPerSecond * 2 * rate)
-        .clamp(200 * 1024, math.min(mib, requestBytes))
-        .round();
-    return (initialBytes: initialBytes, requestBytes: requestBytes);
-  }
 
   static bool validGain(double value) =>
       value.isFinite && value >= -60 && value <= 30;
@@ -100,7 +32,6 @@ final class ValidatedSource {
       String message, [
       PlayerFailureKind kind = PlayerFailureKind.invalidSource,
     ]) => throw PlayerFailure(kind, message, generation);
-    final cacheLimits = options.cacheLimits;
     if (options.startPosition < Duration.zero ||
         options.openTimeout <= Duration.zero ||
         !options.rate.isFinite ||
@@ -110,8 +41,7 @@ final class ValidatedSource {
         options.volume > 100 ||
         !validGain(options.audioGainDb) ||
         options.maxBufferAhead <= Duration.zero ||
-        options.maxBufferAhead > OpenOptions.maximumBufferAhead ||
-        (cacheLimits != null && !isValidPlaybackCacheLimits(cacheLimits))) {
+        options.maxBufferAhead > OpenOptions.maximumBufferAhead) {
       invalid('无效的播放参数');
     }
     final (
@@ -125,9 +55,7 @@ final class ValidatedSource {
       ProgressiveSource(:final media, :final isAudioOnly, :final isLive) => (
         media,
         null,
-        // A combined download or HDR video cannot become an audio-only
-        // success when the platform skips an unsupported video track.
-        !isAudioOnly && (media.embeddedAudioCodec != null || media.isHdr),
+        false,
         isAudioOnly,
         false,
         isLive,
@@ -192,24 +120,7 @@ final class ValidatedSource {
     // MediaCodec direct output bypasses mpv's color conversion. Flutter's
     // texture has no HDR passthrough contract, so use the GPU renderer while
     // retaining the requested decoder. Normalize before allocation/reuse.
-    final layered =
-        options.androidVideoOutput == AndroidVideoOutputMode.layeredSurface;
-    final preferAndroidUnderlay =
-        layered &&
-        !audioOnly &&
-        !live &&
-        source is! DashVideoSource &&
-        !options.preload &&
-        options.videoDecoding == VideoDecodingMode.automatic;
-    // HDR uses a separately verified Surface. Preserve the rendered fallback
-    // here so a rejected probe never binds a direct SDR texture.
-    final unsupportedLayer =
-        layered &&
-        (!preferAndroidUnderlay ||
-            source is! DashPairSource ||
-            androidDecoderMime(media.codec) == null ||
-            isDolbyDigitalPlus(audio?.codec));
-    final androidOutput = (!audioOnly && media.isHdr) || unsupportedLayer
+    final androidOutput = !audioOnly && media.isHdr
         ? AndroidVideoOutputMode.renderedTexture
         : options.androidVideoOutput;
     final effectiveOptions =
@@ -226,11 +137,7 @@ final class ValidatedSource {
             videoDecoding: options.videoDecoding,
             androidVideoOutput: androidOutput,
             openTimeout: options.openTimeout,
-            hasNetworkAlternative: options.hasNetworkAlternative,
-            androidAudioOutput: options.androidAudioOutput,
-            cacheLimits: options.cacheLimits,
             retainPresentation: options.retainPresentation,
-            preload: options.preload,
             maxBufferAhead: source is DashVideoSource
                 ? previewWindow
                 : options.requestedBufferAhead,
@@ -245,7 +152,6 @@ final class ValidatedSource {
       audioOnly: audioOnly,
       silent: silent,
       live: live,
-      preferAndroidUnderlay: preferAndroidUnderlay,
     );
   }
 }

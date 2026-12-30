@@ -2,8 +2,6 @@ import '../../../domain/request_cancellation.dart';
 import '../../../domain/user.dart';
 import 'message_repository.dart';
 
-export 'message_repository.dart' show MessageAssistantKind;
-
 enum MessageSetting {
   notification('消息提醒', {1: '开启', 3: '关闭'}),
   receiveUnfollowed('接收未关注人消息', {1: '开启', 0: '关闭'}),
@@ -35,6 +33,8 @@ final class ChatMessageSettings {
 }
 
 enum MessagePeopleKind { fans, contacts, blocked }
+
+enum MessageAssistantKind { up, fanGroups }
 
 final class MarkPrivateReadResult {
   const MarkPrivateReadResult({
@@ -92,7 +92,6 @@ final class ClearConversationsResult {
 abstract interface class MessageCenterRepository {
   String get accountScope;
   int get sessionEpoch;
-  bool get supportsAppFolders;
   Future<MessageCenterSettings> settings({
     required RequestCancellation cancellation,
   });
@@ -140,10 +139,6 @@ abstract interface class MessageCenterRepository {
     InboxEntry entry,
     int reason,
     String text, {
-    required RequestCancellation cancellation,
-  });
-  Future<void> clearPageUnread(
-    MessageAssistantKind? folder, {
     required RequestCancellation cancellation,
   });
   Future<MarkPrivateReadResult> markAllPrivateRead(

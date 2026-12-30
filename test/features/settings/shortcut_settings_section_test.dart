@@ -38,7 +38,6 @@ void main() {
     ShortcutAction.nextTab,
     ShortcutAction.previousTab,
     ShortcutAction.toggleSidebar,
-    ShortcutAction.skipSegment,
   ]) {
     testWidgets(
       'Apple ${action.name} can be recorded and persisted',

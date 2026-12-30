@@ -1,11 +1,6 @@
 import 'dart:math' as math;
 
-import '../../../core/presentation/television_scope.dart';
-
 import 'package:material_ui/material_ui.dart';
-
-import '../../../shared/ui/television_form_field.dart';
-
 import 'package:flutter/services.dart';
 
 /// Edits the ordered widths for two through twelve columns on one scale.
@@ -14,12 +9,10 @@ class VideoGridBreakpointEditor extends StatefulWidget {
     super.key,
     required this.values,
     required this.onChanged,
-    this.onSelectWidth,
   });
 
   final List<int> values;
   final ValueChanged<List<int>> onChanged;
-  final ValueChanged<int>? onSelectWidth;
 
   @override
   State<VideoGridBreakpointEditor> createState() =>
@@ -74,13 +67,12 @@ class _VideoGridBreakpointEditorState extends State<VideoGridBreakpointEditor> {
 
   void _select(int index) {
     if (_selected != index) {
-      widget.onSelectWidth?.call(widget.values[index]);
       setState(() {
         _selected = index;
         _input.text = '${widget.values[index]}';
       });
     }
-    if (!TelevisionScope.active(context)) _focus.requestFocus();
+    _focus.requestFocus();
   }
 
   void _change(int value) {
@@ -156,7 +148,6 @@ class _VideoGridBreakpointEditorState extends State<VideoGridBreakpointEditor> {
             ),
             const SizedBox(height: 8),
             FocusableActionDetector(
-              enabled: !TelevisionScope.active(context),
               focusNode: _focus,
               onShowFocusHighlight: (value) => setState(() => _focused = value),
               shortcuts: const {
@@ -310,8 +301,7 @@ class _VideoGridBreakpointEditorState extends State<VideoGridBreakpointEditor> {
               ],
             ),
             const SizedBox(height: 20),
-            adaptiveTextFormField(
-              context,
+            TextFormField(
               key: const ValueKey('video-grid-exact-width'),
               controller: _input,
               autovalidateMode: AutovalidateMode.onUserInteraction,

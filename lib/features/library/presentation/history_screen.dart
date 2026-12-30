@@ -4,20 +4,12 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../domain/app_failure.dart';
 import '../../../core/platform/external_links.dart';
 import '../../../core/network/api_requests.dart';
-import '../../../core/presentation/television_scope.dart';
 import '../../../core/presentation/workspace_activity.dart';
-import '../../../shared/ui/app_transitions.dart';
 import '../../../shared/ui/app_dialog.dart';
 import '../../../shared/ui/app_notice.dart';
-import '../../../shared/ui/app_refresh_indicator.dart';
 import '../../../shared/ui/content_section_tabs.dart';
-import '../../../shared/ui/content_search_field.dart';
-import '../../../shared/ui/page_toolbar.dart';
 import '../../../shared/ui/paged_scroll_viewport.dart';
 import '../../../shared/ui/responsive_card_grid.dart';
-import '../../../shared/ui/responsive_layout_scope.dart';
-import '../../../domain/responsive_layout_settings.dart';
-import '../../../shared/ui/sliver_bottom_inset.dart';
 import '../../../shared/ui/state_view.dart';
 import '../../../shared/ui/video_card.dart';
 import '../../../shared/ui/workspace_link.dart';
@@ -61,55 +53,6 @@ final class HistoryScreen extends ConsumerStatefulWidget {
     }
   }
 
-  static Future<void> _delete(
-    BuildContext context,
-    WidgetRef ref,
-    WatchHistoryEntry entry,
-  ) async {
-    if (!WorkspaceActivity.isActive(context)) return;
-    if (TelevisionScope.active(context)) {
-      final scope = ref.read(libraryRepositoryProvider).accountScope;
-      final epoch = ref.read(sessionEpochProvider)();
-      final part = entry.part?.title;
-      final confirmed = await showAppDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          scrollable: true,
-          title: const Text('删除观看记录？'),
-          content: Text(
-            '将从当前账号的云端历史中删除“${entry.title}${part == null || part.isEmpty ? '' : ' · $part'}”。不会删除下载文件。',
-          ),
-          actions: [
-            TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('确认删除'),
-            ),
-          ],
-        ),
-      );
-      if (!context.mounted ||
-          confirmed != true ||
-          scope != ref.read(libraryRepositoryProvider).accountScope ||
-          epoch != ref.read(sessionEpochProvider)() ||
-          ref.read(historyProvider).items.asData?.value.contains(entry) !=
-              true) {
-        return;
-      }
-    }
-    if (!context.mounted) return;
-    await _perform(
-      context,
-      ref,
-      (controller) => controller.delete(entry),
-      '已删除观看记录',
-    );
-  }
-
   static Future<void> _confirmClear(BuildContext context, WidgetRef ref) async {
     if (!WorkspaceActivity.isActive(context)) return;
     final scope = ref.read(libraryRepositoryProvider).accountScope;
@@ -124,7 +67,6 @@ final class HistoryScreen extends ConsumerStatefulWidget {
         ),
         actions: [
           TextButton(
-            autofocus: TelevisionScope.active(context),
             onPressed: () => Navigator.of(context).pop(false),
             child: const Text('取消'),
           ),
@@ -205,8 +147,6 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final showHeading =
-        widget.showHeading && !PageToolbarLeading.integratedOf(context);
     ref.listen(historyProvider.select((state) => state.keyword), (_, keyword) {
       if (_searchText.text != keyword) _searchText.text = keyword;
     });
@@ -219,22 +159,21 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
       canLoadMore:
           history.hasMore &&
           !history.loadingMore &&
-          !history.refreshing &&
           history.pageError == null &&
-          !history.writeBusy,
+          !history.writeBusy &&
+          !history.writeUncertain,
       contentVersion: history.items,
       onLoadMore: controller.loadMore,
-      onReactivate: controller.refreshOnReturn,
       onRefresh: controller.refresh,
       refreshTooltip: '刷新云端观看历史',
-      builder: (scrollController) => AppRefreshIndicator(
+      builder: (scrollController) => RefreshIndicator(
         onRefresh: controller.refresh,
         child: CustomScrollView(
           controller: scrollController,
           physics: const AlwaysScrollableScrollPhysics(),
           slivers: [
             SliverCardGridPadding(
-              top: showHeading ? 16 : 8,
+              top: widget.showHeading ? 16 : 8,
               bottom: 84,
               sliver: SliverMainAxisGroup(
                 slivers: [
@@ -243,14 +182,11 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                       padding: const EdgeInsets.only(bottom: 8),
                       child: LayoutBuilder(
                         builder: (context, constraints) {
-                          final tv = TelevisionScope.active(context);
                           final inlineSearch =
-                              tv ||
                               constraints.maxWidth >=
-                                  840 *
-                                      MediaQuery.textScalerOf(context)
-                                          .scale(14) /
-                                      14;
+                              840 *
+                                  MediaQuery.textScalerOf(context).scale(14) /
+                                  14;
                           final search = _HistorySearchField(
                             keyword: history.keyword,
                             enabled: !history.writeBusy,
@@ -290,14 +226,12 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                   crossAxisAlignment:
                                       CrossAxisAlignment.stretch,
                                   children: [
-                                    if (showHeading) ...[
-                                      ContentTransition.arrival(
-                                        child: Text(
-                                          '观看历史',
-                                          style: Theme.of(context)
-                                              .textTheme
-                                              .titleLarge,
-                                        ),
+                                    if (widget.showHeading) ...[
+                                      Text(
+                                        '观看历史',
+                                        style: Theme.of(context)
+                                            .textTheme
+                                            .titleLarge,
                                       ),
                                       const SizedBox(height: 7),
                                     ],
@@ -317,21 +251,13 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                                           : controller.selectCategory,
                                     ),
                                     if (history.writeUncertain)
-                                      const Text('清空结果待确认，请刷新核对'),
+                                      const Text('操作结果待确认，请刷新核对'),
                                   ],
                                 ),
                               ),
                               if (inlineSearch) ...[
                                 const SizedBox(width: 16),
-                                if (tv)
-                                  ConstrainedBox(
-                                    constraints: const BoxConstraints(
-                                      maxWidth: 160,
-                                    ),
-                                    child: search,
-                                  )
-                                else
-                                  SizedBox(width: 320, child: search),
+                                SizedBox(width: 320, child: search),
                               ] else
                                 IconButton(
                                   key: const ValueKey('history-search-toggle'),
@@ -398,10 +324,7 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                       ),
                     ),
                   ),
-                  const CardCoverScope(
-                    group: CardCoverGroup.mine,
-                    child: _HistoryEntriesSliver(),
-                  ),
+                  const _HistoryEntriesSliver(),
                   SliverToBoxAdapter(
                     child: Column(
                       children: [
@@ -431,7 +354,6 @@ final class _HistoryScreenState extends ConsumerState<HistoryScreen> {
                 ],
               ),
             ),
-            const SliverBottomInset(),
           ],
         ),
       ),
@@ -454,7 +376,7 @@ final class _HistorySearchField extends ConsumerWidget {
 
   void _submit(BuildContext context, WidgetRef ref, String keyword) {
     if (!enabled || !WorkspaceActivity.isActive(context)) return;
-    if (!TelevisionScope.active(context)) FocusScope.of(context).unfocus();
+    FocusScope.of(context).unfocus();
     final query = keyword.trim();
     textController.text = query;
     ref.read(historyProvider.notifier).search(query);
@@ -463,32 +385,6 @@ final class _HistorySearchField extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    if (TelevisionScope.active(context)) {
-      final scope = ref.read(libraryRepositoryProvider).accountScope;
-      final epoch = ref.read(sessionEpochProvider)();
-      return ExcludeFocus(
-        excluding: !enabled,
-        child: IgnorePointer(
-          ignoring: !enabled,
-          child: ValueListenableBuilder(
-            valueListenable: textController,
-            builder: (context, value, _) => ContentSearchField(
-              key: const ValueKey('history-search'),
-              hintText: '搜索观看历史',
-              controller: textController,
-              focusNode: focusNode,
-              stillCurrent: () =>
-                  scope == ref.read(libraryRepositoryProvider).accountScope &&
-                  epoch == ref.read(sessionEpochProvider)(),
-              onSearch: (text) => _submit(context, ref, text),
-              onClear: value.text.isNotEmpty || keyword.isNotEmpty
-                  ? () => _submit(context, ref, '')
-                  : null,
-            ),
-          ),
-        ),
-      );
-    }
     return Material(
       type: MaterialType.transparency,
       child: ValueListenableBuilder<TextEditingValue>(
@@ -569,7 +465,9 @@ final class _HistoryEntriesSliver extends ConsumerWidget {
     );
     final controller = ref.read(historyProvider.notifier);
     final writeBlocked = ref.watch(
-      historyProvider.select((state) => state.writeBusy),
+      historyProvider.select(
+        (state) => state.writeBusy || state.writeUncertain,
+      ),
     );
     return items.when(
       loading: () => const SliverToBoxAdapter(
@@ -599,7 +497,6 @@ final class _HistoryEntriesSliver extends ConsumerWidget {
             )
           : SliverResponsiveCardGrid(
               itemCount: entries.length,
-              identityAt: (index) => entries[index].identity,
               itemBuilder: (context, index) {
                 final entry = entries[index];
                 void open() async {
@@ -626,7 +523,12 @@ final class _HistoryEntriesSliver extends ConsumerWidget {
                   }
                 }
 
-                void remove() => HistoryScreen._delete(context, ref, entry);
+                void remove() => HistoryScreen._perform(
+                  context,
+                  ref,
+                  (controller) => controller.delete(entry),
+                  '已删除观看记录',
+                );
                 final video = entry.video;
                 if (video == null) {
                   return HistoryContentCard(
@@ -637,8 +539,7 @@ final class _HistoryEntriesSliver extends ConsumerWidget {
                     onOpen: open,
                     onDelete: writeBlocked ? null : remove,
                     busy: writeBlocked,
-                    onOpenAuthor:
-                        entry.authorId == null || entry.episodeTitle != null
+                    onOpenAuthor: entry.authorId == null
                         ? null
                         : () => context.openWorkspaceLink(
                             '/user/${entry.authorId?.value}',
@@ -649,8 +550,6 @@ final class _HistoryEntriesSliver extends ConsumerWidget {
                 return VideoCard(
                   key: ValueKey(entry.identity),
                   video: video,
-                  subtitle: entry.episodeTitle,
-                  showCounts: false,
                   onOpenUser: (id) =>
                       context.openWorkspaceLink('/user/${id.value}'),
                   menu: VideoCardMenu(

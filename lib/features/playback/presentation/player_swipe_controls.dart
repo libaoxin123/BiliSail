@@ -3,19 +3,14 @@ import 'dart:async';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/platform/system_media_volume.dart';
 import '../../../core/platform/window_brightness_service.dart';
-import '../../settings/domain/app_settings.dart';
 
 /// Only the picture participates; buttons above this layer keep their gestures.
 class PlayerSwipeControls extends StatefulWidget {
   const PlayerSwipeControls({
     super.key,
     required this.enabled,
-    this.yieldVerticalDrag = false,
-    this.locked = false,
     required this.sourceGeneration,
-    required this.volumeTarget,
     required this.volume,
     required this.setVolume,
     required this.child,
@@ -25,11 +20,8 @@ class PlayerSwipeControls extends StatefulWidget {
     this.reverseFullScreenGesture = false,
   });
 
-  /// The enclosing pager owns vertical touch drags across the whole picture.
-  final bool yieldVerticalDrag;
-  final bool enabled, locked;
+  final bool enabled;
   final int sourceGeneration;
-  final SwipeVolumeTarget volumeTarget;
   final double volume;
   final Future<void> Function(double) setVolume;
   final Widget child;
@@ -45,19 +37,16 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
     with WidgetsBindingObserver {
   late final _brightnessService =
       widget.brightness ?? WindowBrightnessService();
-  static const _systemVolume = SystemMediaVolume();
   Object? _drag;
   bool _left = false;
   bool _center = false;
   final _pointers = <int>{};
   bool _multiplePointers = false;
   bool _foreground = true;
-  bool _readingStartValue = false;
+  bool _readingBrightness = false;
   bool _released = false;
   bool _writingBrightness = false;
   double? _pendingBrightness;
-  Future<void>? _systemVolumeWrites;
-  double? _pendingSystemVolume;
   double _brightness = 1;
   double _startValue = 0;
   double _delta = 0;
@@ -65,22 +54,8 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
   String? _feedback;
   Timer? _feedbackTimer;
 
-  bool get _usesSystemVolume =>
-      !_left &&
-      widget.volumeTarget == SwipeVolumeTarget.system &&
-      SystemMediaVolume.isSupported;
-
-  String get _adjustmentLabel => _left
-      ? '亮度'
-      : _usesSystemVolume
-      ? '系统音量'
-      : '音量';
-
   bool get _enabled =>
-      !widget.locked &&
-      !widget.yieldVerticalDrag &&
-      (widget.enabled || widget.onFullScreen != null) &&
-      _foreground;
+      (widget.enabled || widget.onFullScreen != null) && _foreground;
 
   @override
   void initState() {
@@ -99,19 +74,13 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
   @override
   void didUpdateWidget(covariant PlayerSwipeControls oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.locked != widget.locked ||
-        oldWidget.sourceGeneration != widget.sourceGeneration ||
+    if (oldWidget.sourceGeneration != widget.sourceGeneration ||
         oldWidget.enabled != widget.enabled ||
-        oldWidget.volumeTarget != widget.volumeTarget ||
-        oldWidget.yieldVerticalDrag != widget.yieldVerticalDrag ||
         oldWidget.fullScreen != widget.fullScreen ||
         oldWidget.reverseFullScreenGesture != widget.reverseFullScreenGesture ||
         (oldWidget.onFullScreen == null) != (widget.onFullScreen == null)) {
       _cancel();
-      if (!widget.enabled ||
-          (!oldWidget.yieldVerticalDrag && widget.yieldVerticalDrag)) {
-        _resetBrightness();
-      }
+      if (!widget.enabled) _resetBrightness();
     }
   }
 
@@ -120,18 +89,13 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
     setState(() {
       _foreground = state == AppLifecycleState.resumed;
       _cancel();
-      if (!_foreground &&
-          (state != AppLifecycleState.inactive ||
-              _brightnessService.resetOnInactive)) {
-        _resetBrightness();
-      }
+      if (!_foreground) _resetBrightness();
     });
   }
 
   void _cancel() {
     _drag = null;
     _pendingBrightness = null;
-    _pendingSystemVolume = null;
     _feedback = null;
     _feedbackTimer?.cancel();
   }
@@ -142,7 +106,7 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
     if (_brightnessService.isNative) {
       unawaited(
         _brightnessService.reset().catchError((Object _) {
-          // Native cleanup also runs on Android detach and iOS backgrounding.
+          // Android also restores the window override when the engine detaches.
         }),
       );
     }
@@ -175,24 +139,13 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
     _height = size.height;
     _delta = 0;
     _startValue = _left ? _brightness : widget.volume / 100;
-    _readingStartValue =
-        !_center &&
-        (_usesSystemVolume || (_left && _brightnessService.isNative));
-    if (_readingStartValue) unawaited(_readStartValue(drag));
+    _readingBrightness = !_center && _left && _brightnessService.isNative;
+    if (_readingBrightness) unawaited(_readBrightness(drag));
   }
 
-  Future<void> _readStartValue(Object drag) async {
+  Future<void> _readBrightness(Object drag) async {
     try {
-      final double value;
-      if (_usesSystemVolume) {
-        if (_systemVolumeWrites case final writes?) {
-          await writes;
-          if (!identical(_drag, drag)) return;
-        }
-        value = await _systemVolume.read();
-      } else {
-        value = await _brightnessService.read();
-      }
+      final value = await _brightnessService.read();
       if (!mounted ||
           !identical(_drag, drag) ||
           !_enabled ||
@@ -200,29 +153,38 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
         return;
       }
       _startValue = value;
-      _readingStartValue = false;
+      _readingBrightness = false;
       _apply();
-      if (_released) _finishAdjustment();
+      if (_released) {
+        _drag = null;
+        _hideFeedback();
+      }
     } catch (_) {
-      _showAdjustmentFailure(drag);
+      if (mounted && identical(_drag, drag)) {
+        setState(() {
+          _drag = null;
+          _feedback = '亮度调节失败';
+        });
+        _hideFeedback();
+      }
     }
   }
 
   void _update(DragUpdateDetails details) {
-    if (_drag == null || _released || !_enabled) return;
+    if (_drag == null || !_enabled) return;
     if (ModalRoute.of(context)?.isCurrent == false) {
       setState(_cancel);
       return;
     }
     _delta -= details.delta.dy / _height;
     if (_center) return;
-    if (!_readingStartValue) _apply();
+    if (!_readingBrightness) _apply();
   }
 
   void _apply() {
     final value = (_startValue + _delta).clamp(_left ? .01 : 0.0, 1.0);
     setState(() {
-      _feedback = '$_adjustmentLabel ${(value * 100).round()}%';
+      _feedback = '${_left ? '亮度' : '音量'} ${(value * 100).round()}%';
       if (_left) _brightness = value;
     });
     if (_left) {
@@ -230,9 +192,6 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
         _pendingBrightness = value;
         unawaited(_writeBrightness());
       }
-    } else if (_usesSystemVolume) {
-      _pendingSystemVolume = value;
-      _systemVolumeWrites ??= _writeSystemVolume(_drag);
     } else {
       final drag = _drag;
       unawaited(
@@ -243,32 +202,6 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
         }),
       );
     }
-  }
-
-  Future<void> _writeSystemVolume(Object? drag) async {
-    try {
-      while (true) {
-        final value = _pendingSystemVolume;
-        if (value == null) break;
-        _pendingSystemVolume = null;
-        await _systemVolume.set(value);
-      }
-    } catch (_) {
-      _pendingSystemVolume = null;
-      _showAdjustmentFailure(drag);
-    } finally {
-      _systemVolumeWrites = null;
-      if (_released && identical(_drag, drag)) _drag = null;
-    }
-  }
-
-  void _showAdjustmentFailure(Object? drag) {
-    if (!mounted || !identical(_drag, drag)) return;
-    setState(() {
-      _drag = null;
-      _feedback = '$_adjustmentLabel调节失败';
-    });
-    _hideFeedback();
   }
 
   Future<void> _writeBrightness() async {
@@ -307,19 +240,15 @@ class _PlayerSwipeControlsState extends State<PlayerSwipeControls>
       return;
     }
     _released = true;
-    if (!_readingStartValue) _finishAdjustment();
-  }
-
-  void _finishAdjustment() {
-    // Keep the system volume gesture identifiable while its final write settles.
-    if (!_usesSystemVolume || _systemVolumeWrites == null) _drag = null;
-    _hideFeedback();
+    if (!_readingBrightness) {
+      _drag = null;
+      _hideFeedback();
+    }
   }
 
   void _cancelGesture() {
     if (_drag == null) return;
     _drag = null;
-    _pendingSystemVolume = null;
     _hideFeedback();
   }
 

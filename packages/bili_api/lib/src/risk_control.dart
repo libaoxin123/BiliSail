@@ -8,39 +8,12 @@ const webUserAgent =
     'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
     '(KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36';
 
-final class ApiVideoCoinChallenge implements Exception {
-  const ApiVideoCoinChallenge._(this.registrationPayload);
-  final String registrationPayload;
-
-  static ApiVideoCoinChallenge? fromResponse(ApiHttpResponse response) {
-    if (response.statusCode != 200 || response.body.length > 64 * 1024) {
-      return null;
-    }
-    try {
-      if (jsonDecode(utf8.decode(response.body)) case {
-        'code': -401 || '-401',
-        'data': {'ga_data': final Map<String, Object?> challenge},
-      }) {
-        if (challenge['decisions'] != null &&
-            challenge['grisk_id'] != null &&
-            challenge['decision_ctx'] != null) {
-          return ApiVideoCoinChallenge._(jsonEncode(challenge));
-        }
-      }
-    } on FormatException {
-      // The normal response decoder classifies malformed replies.
-    }
-    return null;
-  }
-}
-
 /// Recognize challenges before DTO parsing, including successful envelopes.
 ApiFailure? riskControlFailure(
   ApiHttpResponse response,
   String endpoint,
-  DateTime now, {
-  void Function(Map<String, Object?> root)? onEnvelope,
-}) {
+  DateTime now,
+) {
   int? code;
   var verification = false;
   // Challenges are small. Do not duplicate large PGC/isolate decoding here.
@@ -48,17 +21,12 @@ ApiFailure? riskControlFailure(
     try {
       final root = jsonDecode(utf8.decode(response.body));
       if (root is Map<String, Object?>) {
-        onEnvelope?.call(root);
         code = switch (root['code']) {
           final int value => value,
           final String value => int.tryParse(value),
           _ => null,
         };
-        // The video Web API uses -401 to trigger the official captcha flow.
-        verification =
-            hasRiskVoucher(root) ||
-            (code == -401 &&
-                (endpoint == 'video_coin' || endpoint == 'video_triple'));
+        verification = hasRiskVoucher(root);
       }
     } on FormatException {
       // An HTTP 412 may contain an HTML challenge instead of JSON.
@@ -114,24 +82,13 @@ final class ApiRiskControl {
   int? _epoch;
   final _cooldowns = <String, ({DateTime until, ApiFailure failure})>{};
 
-  ({DateTime until, ApiFailure failure})? _active(
-    Uri uri,
-    int? epoch,
-    DateTime now,
-  ) {
+  void check(Uri uri, String endpoint, int? epoch, DateTime now) {
     if (_epoch != epoch) {
       _epoch = epoch;
       _cooldowns.clear();
     }
     _cooldowns.removeWhere((_, value) => !value.until.isAfter(now));
-    return _cooldowns['${uri.host}${uri.path}'];
-  }
-
-  Duration remaining(Uri uri, int? epoch, DateTime now) =>
-      _active(uri, epoch, now)?.until.difference(now) ?? Duration.zero;
-
-  void check(Uri uri, String endpoint, int? epoch, DateTime now) {
-    final value = _active(uri, epoch, now);
+    final value = _cooldowns['${uri.host}${uri.path}'];
     if (value == null) return;
     throw ApiFailure(
       ApiFailureCategory.rateLimited,
@@ -148,21 +105,10 @@ final class ApiRiskControl {
     String endpoint,
     ApiHttpResponse response,
     int? epoch,
-    DateTime now, {
-    void Function(Map<String, Object?> root)? onEnvelope,
-  }) {
-    final failure = riskControlFailure(
-      response,
-      endpoint,
-      now,
-      onEnvelope: onEnvelope,
-    );
+    DateTime now,
+  ) {
+    final failure = riskControlFailure(response, endpoint, now);
     if (failure == null) return;
-    record(uri, epoch, now, failure);
-    throw failure;
-  }
-
-  void record(Uri uri, int? epoch, DateTime now, ApiFailure failure) {
     if (_epoch != epoch) {
       _epoch = epoch;
       _cooldowns.clear();
@@ -172,5 +118,6 @@ final class ApiRiskControl {
       until: now.add(failure.retryAfter!),
       failure: failure,
     );
+    throw failure;
   }
 }

@@ -6,9 +6,6 @@ import 'package:flutter/foundation.dart';
 import 'system_media_controls.dart';
 
 final class WindowsMediaControls extends SystemMediaControls {
-  static bool get isSupported =>
-      defaultTargetPlatform == TargetPlatform.windows;
-
   WindowsMediaControls({MethodChannel? channel})
     : _channel = channel ?? const MethodChannel('bilisail/system_media') {
     _channel.setMethodCallHandler(_handleCommand);
@@ -18,7 +15,6 @@ final class WindowsMediaControls extends SystemMediaControls {
   Future<void>? _pending;
   SystemMediaState? _state;
   bool _dirty = false;
-  bool _clearPending = false;
   bool _reportedFailure = false;
   bool _closed = false;
 
@@ -49,22 +45,18 @@ final class WindowsMediaControls extends SystemMediaControls {
 
   @override
   void publish(SystemMediaState? state) {
-    if (_closed || (state == null && _state == null)) return;
+    if (_closed) return;
     _state = state;
-    // Coalesce updates, but always clear before a rapid re-enable.
-    if (state == null) _clearPending = true;
-    _dirty = state != null;
+    _dirty = true;
+    // One in-flight update and one replacement state keep a slow/missing
+    // platform channel from accumulating an unbounded chain of updates.
     _pending ??= _flush().whenComplete(() => _pending = null);
   }
 
   Future<void> _flush() async {
-    while (_clearPending || _dirty) {
-      final state = _clearPending ? null : _state;
-      if (_clearPending) {
-        _clearPending = false;
-      } else {
-        _dirty = false;
-      }
+    while (_dirty) {
+      _dirty = false;
+      final state = _state;
       try {
         await _channel
             .invokeMethod<void>(

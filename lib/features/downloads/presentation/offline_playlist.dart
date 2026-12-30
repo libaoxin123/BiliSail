@@ -2,19 +2,15 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/presentation/television_playback_scope.dart';
 import '../../../core/presentation/workspace_activity.dart';
-import '../../../shared/ui/app_transitions.dart';
-import '../../../shared/ui/workspace_link.dart';
 import '../../../shared/ui/content_section_tabs.dart';
 import '../../../shared/ui/playback_split_layout.dart';
-import '../../../shared/ui/sliver_bottom_inset.dart';
 import '../../../shared/ui/scroll_collapsing_header.dart';
 import '../../../shared/ui/video_card.dart' show durationLabel;
 import '../domain/download_models.dart';
 import '../domain/offline_library.dart';
 import 'download_local_cover.dart';
-import 'download_labels.dart';
+import 'downloads_screen.dart' show downloadQualityText, downloadCodecText;
 
 class OfflineSummary extends StatelessWidget {
   const OfflineSummary({
@@ -40,23 +36,19 @@ class OfflineSummary extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ContentTransition.arrival(
-            child: Text(item.video.title, style: theme.textTheme.titleLarge),
-          ),
+          Text(item.video.title, style: theme.textTheme.titleLarge),
           if (part.isNotEmpty && part != item.video.title)
             Text(part, style: theme.textTheme.titleMedium),
           const SizedBox(height: 5),
           Tooltip(
             message:
-                '${downloadCodecText(task.video.codec)} · ${task.selection.output.label}',
+                '${downloadCodecText(task.selection.codec)} · ${task.selection.output.label}',
             child: Text(
               [
                 if (item.episodeId == null && item.video.author.isNotEmpty)
                   item.video.author,
                 '本地',
-                downloadQualityText(task.video.quality),
-                if (task.audioQuality case final audioQuality?)
-                  audioQuality.displayLabel,
+                downloadQualityText(task.selection.quality),
                 if (duration > Duration.zero) durationLabel(duration),
               ].join(' · '),
               style: theme.textTheme.bodySmall,
@@ -79,23 +71,15 @@ class OfflineSummary extends StatelessWidget {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      DisclosureText(
-                        enabled: clipped,
-                        expanded: expanded,
-                        length: description.length,
-                        child: Text(
-                          description,
-                          maxLines: expanded ? null : 2,
-                          overflow: expanded ? null : TextOverflow.ellipsis,
-                          style: style,
-                        ),
+                      Text(
+                        description,
+                        maxLines: expanded ? null : 2,
+                        overflow: expanded ? null : TextOverflow.ellipsis,
+                        style: style,
                       ),
                       if (clipped)
                         TextButton(
-                          onPressed: () {
-                            if (expanded) keepDisclosureVisible(context);
-                            onToggle();
-                          },
+                          onPressed: onToggle,
                           child: Text(expanded ? '收起简介' : '展开简介'),
                         ),
                     ],
@@ -176,7 +160,11 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
       }
       if (group.kind == OfflineGroupKind.collection) {
         final id = item.video.id.value;
-        if (widget.library.isMultipart(group, item)) {
+        final multipart =
+            group.multipartVideos.contains(id) ||
+            (widget.library.workFor(item)?.partCount ?? 0) > 1 ||
+            item.part.page > 1;
+        if (multipart) {
           if (last != id) {
             yield (
               title: item.video.title,
@@ -214,7 +202,6 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
   Widget build(BuildContext context) {
     _scroll.configure(context, active: WorkspaceActivity.isActive(context));
     final current = widget.current;
-    final tv = TelevisionPlaybackScope.maybeOf(context);
     final location = current == null ? null : widget.library.find(current.id);
     final group = location?.group;
     final showCurrent = group?.showCurrent ?? false;
@@ -252,24 +239,6 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
             key: _header,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              if (tv != null && tv.showingDetails && current != null)
-                Wrap(
-                  children: [
-                    TextButton.icon(
-                      autofocus: true,
-                      onPressed: tv.toggleDetails,
-                      icon: const Icon(Icons.fullscreen_rounded),
-                      label: const Text('返回画面'),
-                    ),
-                    if (current.item.onlineLocation case final location?)
-                      TextButton.icon(
-                        onPressed: () =>
-                            context.openWorkspaceLink(location.toString()),
-                        icon: const Icon(Icons.open_in_new_rounded),
-                        label: const Text('在线观看'),
-                      ),
-                  ],
-                ),
               if (widget.onBack != null)
                 Align(
                   alignment: Alignment.centerLeft,
@@ -361,9 +330,10 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: DisclosureIcon(
-                  key: ValueKey(work.id),
-                  expanded: _expandedGroup == work.id,
+                trailing: Icon(
+                  _expandedGroup == work.id
+                      ? Icons.expand_less
+                      : Icons.expand_more,
                 ),
                 onTap: () => setState(
                   () => _expandedGroup = _expandedGroup == work.id
@@ -379,9 +349,10 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
                   maxLines: 2,
                   overflow: TextOverflow.ellipsis,
                 ),
-                trailing: DisclosureIcon(
-                  key: ValueKey(id),
-                  expanded: _expandedVideos.contains(id),
+                trailing: Icon(
+                  _expandedVideos.contains(id)
+                      ? Icons.expand_less
+                      : Icons.expand_more,
                 ),
                 onTap: () => setState(() {
                   if (!_expandedVideos.remove(id)) _expandedVideos.add(id);
@@ -406,7 +377,12 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
                 : entry.preferred(current);
             final item = task.item, selected = task.id == current?.id;
             final parent = widget.library.find(task.id)!.group;
-            final isPart = widget.library.isMultipart(parent, item);
+            final isPart =
+                item.episodeId == null &&
+                (parent.kind == OfflineGroupKind.video && parent.multipart ||
+                    parent.multipartVideos.contains(item.video.id.value) ||
+                    (widget.library.workFor(item)?.partCount ?? 0) > 1 ||
+                    item.part.page > 1);
             final label = item.episodeId != null
                 ? item.displayPartTitle
                 : isPart
@@ -439,7 +415,9 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
                             CheckedPopupMenuItem(
                               value: version,
                               checked: version.id == current?.id,
-                              child: Text(downloadFormatText(version)),
+                              child: Text(
+                                '${downloadQualityText(version.selection.quality)} · ${downloadCodecText(version.selection.codec)} · ${version.selection.output.label}',
+                              ),
                             ),
                         ],
                         child: Padding(
@@ -456,7 +434,6 @@ class _OfflinePlaylistState extends State<OfflinePlaylist> {
             );
           },
         ),
-        const SliverBottomInset(),
       ],
     );
   }

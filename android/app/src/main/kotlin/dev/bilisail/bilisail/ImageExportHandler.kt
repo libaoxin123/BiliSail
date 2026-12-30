@@ -41,13 +41,7 @@ internal class ImageExportHandler(private val activity: Activity, messenger: Bin
         if (call.method == "save" && Build.VERSION.SDK_INT < 29 &&
             activity.checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
             pendingPermission = Pair(call, result)
-            try {
-                activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), permissionRequest)
-            } catch (_: RuntimeException) {
-                pendingPermission = null
-                busy = false
-                result.error("permission_denied", "Storage permission unavailable", null)
-            }
+            activity.requestPermissions(arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE), permissionRequest)
             return
         }
         worker.execute {

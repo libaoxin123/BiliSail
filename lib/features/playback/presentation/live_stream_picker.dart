@@ -2,7 +2,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/ui/app_dialog.dart';
-import '../../../core/presentation/television_scope.dart';
 import '../../settings/application/settings_controller.dart';
 import '../application/playback_session.dart';
 import '../domain/playback_repository.dart';
@@ -191,9 +190,6 @@ class _LiveStreamPickerState extends ConsumerState<LiveStreamPicker> {
                       children: [
                         for (final quality in qualities)
                           ChoiceChip(
-                            autofocus:
-                                TelevisionScope.active(context) &&
-                                quality == _quality,
                             label: Text(
                               quality == 0
                                   ? '自动'

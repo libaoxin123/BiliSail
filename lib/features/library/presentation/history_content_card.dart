@@ -1,20 +1,16 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/presentation/workspace_activity.dart';
-import '../../../core/presentation/television_scope.dart';
-import '../../../shared/ui/television_browse_card.dart';
 import '../../../shared/ui/app_cover_image.dart';
-import '../../../shared/ui/card_cover_badge.dart';
 import '../../../shared/ui/card_menu.dart';
 import '../../../shared/ui/highlighted_text.dart';
 import '../../../shared/ui/live_card_cover.dart';
-import '../../../shared/ui/responsive_layout_scope.dart';
 import '../../../shared/ui/scroll_aware_hover_region.dart';
 import '../../../shared/ui/workspace_link.dart';
 import '../../live/domain/live_room.dart';
 import '../domain/library_repository.dart';
 
-/// Non-video histories use the shared card grid and title typography.
+/// Non-video histories share the grid, cover ratio and typography of video cards.
 final class HistoryContentCard extends StatefulWidget {
   const HistoryContentCard({
     super.key,
@@ -73,31 +69,13 @@ class _HistoryContentCardState extends State<HistoryContentCard> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final card = _card();
-    if (!TelevisionScope.active(context)) return card;
-    return TelevisionBrowseCard(
-      identity: widget.entry.identity,
-      label: [widget.entry.title, ?widget.entry.episodeTitle].join('，'),
-      onOpen: widget.onOpen,
-      onAuthor: widget.onOpenAuthor,
-      allowBackground: !widget.entry.location.hasScheme,
-      actions: {
-        if (!widget.busy && widget.onDelete != null)
-          '删除记录': () => widget.onDelete?.call(),
-      },
-      child: card,
-    );
-  }
-
-  Widget _card() => LayoutBuilder(
+  Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       final entry = widget.entry;
       final theme = Theme.of(context);
       final scheme = theme.colorScheme;
       final textScaler = MediaQuery.textScalerOf(context);
-      final liveRoom = entry.type == HistoryContentType.live;
-      final label = liveRoom
+      final label = entry.type == HistoryContentType.live
           ? (entry.isLive ? '直播中' : '未开播')
           : entry.type.label;
       final metadataStyle = theme.textTheme.bodySmall?.copyWith(
@@ -139,10 +117,8 @@ class _HistoryContentCardState extends State<HistoryContentCard> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   AspectRatio(
-                    aspectRatio: liveRoom
-                        ? CardCoverScope.ratioOf(context).aspectRatio
-                        : 16 / 9,
-                    child: liveRoom
+                    aspectRatio: 16 / 9,
+                    child: entry.type == HistoryContentType.live
                         ? LiveCardCover(
                             roomId: RoomId(entry.contentId ?? ''),
                             hovered: _hovered,
@@ -173,7 +149,6 @@ class _HistoryContentCardState extends State<HistoryContentCard> {
                                   style: theme.textTheme.bodyMedium?.copyWith(
                                     fontSize: 15,
                                     fontWeight: FontWeight.w500,
-                                    letterSpacing: 0,
                                     height: 22 / 15,
                                     color:
                                         (_hovered || _focused) &&
@@ -211,53 +186,43 @@ class _HistoryContentCardState extends State<HistoryContentCard> {
                         LayoutBuilder(
                           builder: (context, constraints) => Row(
                             children: [
-                              if (entry.episodeTitle case final title?)
-                                Expanded(
-                                  child: Text(
-                                    title,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: metadataStyle,
-                                  ),
-                                )
-                              else
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.centerLeft,
-                                    child: ScrollAwareHoverRegion(
-                                      onHover: (hovered) => setState(
-                                        () => _authorHovered = hovered,
-                                      ),
-                                      child: InkWell(
-                                        onTap: widget.onOpenAuthor,
-                                        onTertiaryTapUp:
-                                            WorkspaceLinkScope.middleClick(
-                                              context,
-                                              widget.onOpenAuthor,
-                                            ),
-                                        hoverColor: Colors.transparent,
-                                        hoverDuration: Duration.zero,
-                                        child: Row(
-                                          mainAxisSize: MainAxisSize.min,
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                entry.author,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: metadataStyle?.copyWith(
-                                                  color: _authorHovered
-                                                      ? scheme.primary
-                                                      : null,
-                                                ),
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: ScrollAwareHoverRegion(
+                                    onHover: (hovered) => setState(
+                                      () => _authorHovered = hovered,
+                                    ),
+                                    child: InkWell(
+                                      onTap: widget.onOpenAuthor,
+                                      onTertiaryTapUp:
+                                          WorkspaceLinkScope.middleClick(
+                                            context,
+                                            widget.onOpenAuthor,
+                                          ),
+                                      hoverColor: Colors.transparent,
+                                      hoverDuration: Duration.zero,
+                                      child: Row(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              entry.author,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: metadataStyle?.copyWith(
+                                                color: _authorHovered
+                                                    ? scheme.primary
+                                                    : null,
                                               ),
                                             ),
-                                          ],
-                                        ),
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
                                 ),
+                              ),
                               if (widget.date.isNotEmpty) ...[
                                 const SizedBox(width: 6),
                                 ConstrainedBox(
@@ -292,7 +257,8 @@ class _HistoryContentCardState extends State<HistoryContentCard> {
 
   Widget _cover(BuildContext context, String label) {
     final entry = widget.entry;
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     return ClipRRect(
       borderRadius: BorderRadius.circular(6),
       child: Stack(
@@ -309,7 +275,29 @@ class _HistoryContentCardState extends State<HistoryContentCard> {
                   )
                 : AppCoverImage(url: entry.coverUrl),
           ),
-          CardCoverBadge(label: label, highlighted: entry.isLive),
+          Positioned(
+            top: 8,
+            left: 8,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: entry.isLive
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainer,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                child: Text(
+                  label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: entry.isLive
+                        ? scheme.onPrimaryContainer
+                        : scheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
         ],
       ),
     );

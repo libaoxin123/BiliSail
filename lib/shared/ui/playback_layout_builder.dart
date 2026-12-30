@@ -5,7 +5,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../features/playback/application/playback_session.dart';
-import 'collapsed_playback_header.dart';
 
 /// Rebuilds layout only when listening mode changes, never on media position.
 /// The child player may initialize the page's lazy session on its first build.
@@ -27,64 +26,31 @@ class PlaybackLayoutBuilder extends ConsumerStatefulWidget {
       math.min(availableHeight, math.max(180, availableHeight * .5));
 }
 
-/// Selects the layout inputs without rebuilding on media clock ticks.
-class PlaybackLayoutSnapshot extends ConsumerStatefulWidget {
-  const PlaybackLayoutSnapshot({
-    super.key,
-    this.allowCollapse = false,
-    required this.builder,
-  });
+/// Selects decoded display dimensions without rebuilding on position updates.
+class PlaybackVideoDimensions extends ConsumerStatefulWidget {
+  const PlaybackVideoDimensions({super.key, required this.builder});
 
-  final bool allowCollapse;
-  final Widget Function(
-    BuildContext,
-    VideoDimensions?,
-    CollapsedPlaybackAction?,
-  )
+  final Widget Function(BuildContext context, VideoDimensions? dimensions)
   builder;
 
   @override
-  ConsumerState<PlaybackLayoutSnapshot> createState() =>
-      _PlaybackLayoutSnapshotState();
+  ConsumerState<PlaybackVideoDimensions> createState() =>
+      _PlaybackVideoDimensionsState();
 }
 
-class _PlaybackLayoutSnapshotState
-    extends ConsumerState<PlaybackLayoutSnapshot> {
+class _PlaybackVideoDimensionsState
+    extends ConsumerState<PlaybackVideoDimensions> {
   PlaybackSession? _session;
-  (VideoDimensions?, CollapsedPlaybackAction?) _layout = (null, null);
-  int? _playedGeneration;
-
-  (VideoDimensions?, CollapsedPlaybackAction?) _select() {
-    final session = _session;
-    if (session == null) return (null, null);
-    final snapshot = session.snapshots.value;
-    if (snapshot.phase == PlaybackPhase.playing) {
-      _playedGeneration = snapshot.generation;
-    }
-    if (!widget.allowCollapse || session.isResolving || session.error != null) {
-      return (snapshot.videoDimensions, null);
-    }
-    final started =
-        _playedGeneration == snapshot.generation ||
-        snapshot.position > Duration.zero;
-    final action = switch (snapshot.phase) {
-      PlaybackPhase.ended => CollapsedPlaybackAction.replay,
-      PlaybackPhase.ready || PlaybackPhase.paused
-          when !snapshot.desiredPlaying =>
-        started ? CollapsedPlaybackAction.resume : CollapsedPlaybackAction.play,
-      _ => null,
-    };
-    return (snapshot.videoDimensions, action);
-  }
+  VideoDimensions? _dimensions;
 
   void _onSnapshot() {
-    final layout = _select();
-    if (layout != _layout) setState(() => _layout = layout);
+    final dimensions = _session?.snapshots.value.videoDimensions;
+    if (dimensions == _dimensions) return;
+    setState(() => _dimensions = dimensions);
   }
 
   @override
   void dispose() {
-    _session?.removeListener(_onSnapshot);
     _session?.snapshots.removeListener(_onSnapshot);
     super.dispose();
   }
@@ -95,20 +61,17 @@ class _PlaybackLayoutSnapshotState
         ? ref.watch(playbackSessionProvider)
         : null;
     if (!identical(session, _session)) {
-      _session?.removeListener(_onSnapshot);
       _session?.snapshots.removeListener(_onSnapshot);
       _session = session;
-      _playedGeneration = null;
+      _dimensions = session?.snapshots.value.videoDimensions;
       session?.snapshots.addListener(_onSnapshot);
-      session?.addListener(_onSnapshot);
     }
-    _layout = _select();
     if (session == null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && ref.exists(playbackSessionProvider)) setState(() {});
       });
     }
-    return widget.builder(context, _layout.$1, _layout.$2);
+    return widget.builder(context, _dimensions);
   }
 }
 

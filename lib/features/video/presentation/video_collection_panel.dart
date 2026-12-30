@@ -4,7 +4,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../domain/app_failure.dart';
 import '../../../domain/video.dart';
 import '../../../shared/ui/app_notice.dart';
-import '../../../shared/ui/highlighted_text.dart';
 import '../../../shared/ui/scroll_boundary_handoff.dart';
 import '../../../shared/ui/video_card.dart';
 import '../application/collection_subscription_controller.dart';
@@ -554,11 +553,10 @@ final class _VideoCollectionPanelState
                     const SizedBox(width: 6),
                   ],
                   Expanded(
-                    child: HighlightedText(
+                    child: Text(
                       title,
-                      query: '',
-                      showOverflowTooltip: true,
-                      tooltipTriggerMode: TooltipTriggerMode.manual,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: theme.textTheme.bodyMedium?.copyWith(
                         color: selected ? theme.colorScheme.primary : null,
                       ),

@@ -7,33 +7,21 @@ final class SliverCachedExtentList extends SliverList {
     super.key,
     required super.delegate,
     this.cacheExtents = true,
-  }) : offsets = null;
-
-  /// Offsets of all rows, including a trailing total. A row may correct its
-  /// trailing offsets during layout. Replace the table when rows change.
-  const SliverCachedExtentList.measured({
-    super.key,
-    required super.delegate,
-    required List<double> this.offsets,
-  }) : cacheExtents = false;
+  });
 
   final bool cacheExtents;
-  final List<double>? offsets;
 
   @override
   RenderSliverList createRenderObject(BuildContext context) =>
       _RenderCachedExtentList(
         childManager: context as SliverMultiBoxAdaptorElement,
         cacheExtents: cacheExtents,
-        offsets: offsets,
       );
 
   @override
   void updateRenderObject(BuildContext context, RenderSliverList renderObject) {
     super.updateRenderObject(context, renderObject);
-    (renderObject as _RenderCachedExtentList)
-      ..cacheExtents = cacheExtents
-      ..offsets = offsets;
+    (renderObject as _RenderCachedExtentList).cacheExtents = cacheExtents;
     // Appended rows change the scroll range even when reused visible cards do
     // not invalidate layout. Publish the new extent before a jump/scrollbar drag.
     renderObject.markNeedsLayout();
@@ -44,12 +32,10 @@ class _RenderCachedExtentList extends RenderSliverList {
   _RenderCachedExtentList({
     required super.childManager,
     required this.cacheExtents,
-    required this.offsets,
   });
 
   static const _maximumMeasurements = 512;
   bool cacheExtents;
-  List<double>? offsets;
   final _extents = <int, double>{};
   double? _crossAxisExtent;
   bool _layingOut = false;
@@ -81,7 +67,7 @@ class _RenderCachedExtentList extends RenderSliverList {
     _crossAxisExtent = constraints.crossAxisExtent;
     _layingOut = true;
     try {
-      if (cacheExtents || offsets != null) _skipMeasuredRows();
+      if (cacheExtents) _skipMeasuredRows();
       super.performLayout();
     } finally {
       _layingOut = false;
@@ -89,8 +75,7 @@ class _RenderCachedExtentList extends RenderSliverList {
   }
 
   void _skipMeasuredRows() {
-    final measured = offsets;
-    if (_extents.isEmpty && measured == null) return;
+    if (_extents.isEmpty) return;
     final first = firstChild;
     final last = lastChild;
     if (first == null || last == null) return;
@@ -99,34 +84,6 @@ class _RenderCachedExtentList extends RenderSliverList {
     if (firstOffset == null || lastOffset == null) return;
     final start = constraints.scrollOffset + constraints.cacheOrigin;
     // Overlapping ranges keep their existing Elements and layout untouched.
-    if (measured != null) {
-      if (!last.hasSize ||
-          (start + constraints.remainingCacheExtent >= firstOffset &&
-              start < lastOffset + paintExtentOf(last))) {
-        return;
-      }
-      // Leave inconsistent measurements and reorders to SliverList.
-      final begin = indexOf(first);
-      final end = indexOf(last) + 1;
-      if (childManager.estimatedChildCount != measured.length - 1 ||
-          end >= measured.length ||
-          (measured[begin] - firstOffset).abs() >= .01 ||
-          (measured[end] - lastOffset - paintExtentOf(last)).abs() >= .01) {
-        return;
-      }
-      var low = 0;
-      var high = measured.length - 1;
-      while (low + 1 < high) {
-        final mid = (low + high) ~/ 2;
-        if (measured[mid] <= start) {
-          low = mid;
-        } else {
-          high = mid;
-        }
-      }
-      if (low < begin || low >= end) _startAt(low, measured[low]);
-      return;
-    }
     if (start + constraints.remainingCacheExtent < firstOffset) {
       final firstIndex = indexOf(first);
       var index = firstIndex;

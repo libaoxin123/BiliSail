@@ -146,11 +146,13 @@ final class _Transport implements ApiTransport, ApiFormTransport {
   }) async {
     gets++;
     return _response({
-      'id': '42',
-      'title': '收藏夹',
-      'intro': '',
-      'attr': 0,
-      'upper': {'mid': owner},
+      'info': {
+        'id': '42',
+        'title': '收藏夹',
+        'intro': '',
+        'attr': 0,
+        'upper': {'mid': owner},
+      },
     });
   }
 

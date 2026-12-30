@@ -70,11 +70,7 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
         worker.execute {
             try {
                 val value: Any? = when (call.method) {
-                    "listDirectories" -> listDirectories(
-                        call.argument<String>("directory"),
-                        call.argument<Int>("offset") ?: 0,
-                        call.argument<Int>("limit") ?: 2000,
-                    )
+                    "listDirectories" -> listDirectories(call.argument<String>("directory"))
                     "choose" -> {
                         val folder = externalDirectory(call.argument<String>("directory") ?: throw IllegalArgumentException())
                         val probe = File.createTempFile(".bilisail-access-", ".tmp", folder)
@@ -187,8 +183,7 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
 
     private fun folderInfo(folder: File): Map<String, String> = mapOf("path" to folder.path, "name" to folder.name)
 
-    private fun listDirectories(path: String?, offset: Int, limit: Int): Map<String, Any?> {
-        require(offset >= 0 && limit in 1..2000)
+    private fun listDirectories(path: String?): Map<String, Any?> {
         if (!hasStorageAccess()) throw SecurityException()
         if (path == null) return mapOf("directory" to null, "parent" to null,
             "folders" to storageRoots().mapIndexed { index, folder ->
@@ -196,16 +191,13 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
             })
         val folder = externalDirectory(path)
         val children = folder.listFiles() ?: throw IOException("无法读取此文件夹")
-        // File.listFiles has no stable order. Sort before slicing to prevent
-        // pages from repeating or omitting entries in an unchanged folder.
-        children.sortWith(compareBy<File, String>(String.CASE_INSENSITIVE_ORDER) { it.name }.thenBy { it.name })
         val directories = children.asSequence().filter {
             it.isDirectory && it.name != "Android" && !it.name.startsWith(".") &&
                 !OsConstants.S_ISLNK(Os.lstat(it.path).st_mode)
-        }.drop(offset).take(limit + 1).toList()
+        }.take(2001).toList().sortedBy { it.name.lowercase() }
         return mapOf("directory" to folderInfo(folder),
             "parent" to if (storageRoots().any { it == folder }) null else folder.parent,
-            "folders" to directories.take(limit).map(::folderInfo), "truncated" to (directories.size > limit))
+            "folders" to directories.take(2000).map(::folderInfo), "truncated" to (directories.size > 2000))
     }
 
     private fun key(call: MethodCall): String {
@@ -242,25 +234,14 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
         return document
     }
 
-    private fun downloadFolder(record: JSONObject): File {
-        val parent = externalDirectory(Uri.parse(record.getString("destination")).path!!)
-        if (!record.has("folderIndex")) return parent // Legacy flat publication.
-        val folder = File(parent, downloadFolderName(record.getString("fileStem"), record.getInt("folderIndex")))
-        if (!folder.exists()) throw java.io.FileNotFoundException()
-        return externalDirectory(folder.path)
-    }
-
     private fun checkBoundary(record: JSONObject, uri: Uri) {
         val destination = record.getString("destination")
         require(items(record).containsValue(uri.toString()))
         if (destination.startsWith("file:")) {
             require(uri.scheme == "file")
-            val folder = downloadFolder(record)
+            val folder = externalDirectory(Uri.parse(destination).path!!)
             val name = items(record).entries.first { it.value == uri.toString() }.key
-            val expected = if (record.has("fileStem")) {
-                downloadFileName(record.getString("fileStem"), name)
-            } else "${record.getString("taskId")}_$name"
-            val file = File(folder, expected)
+            val file = File(folder, "${record.getString("taskId")}_$name")
             require(uri == Uri.fromFile(file))
             if (!file.exists()) throw java.io.FileNotFoundException()
             require(!OsConstants.S_ISLNK(Os.lstat(file.path).st_mode) && file.isFile)
@@ -308,25 +289,6 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
         }
     }
 
-    // A file moved out of the folder can still be referenced by an older task.
-    // Reusing its path would allow deleting the new file via that old task.
-    private fun reservedNames(destination: String): Set<String> {
-        val reserved = sortedSetOf(String.CASE_INSENSITIVE_ORDER)
-        for ((key, value) in prefs.all) {
-            if (!key.startsWith("task_") || value !is String) continue
-            val record = JSONObject(value)
-            if (record.getString("destination") != destination) continue
-            if (record.has("folderIndex")) {
-                reserved.add(downloadFolderName(record.getString("fileStem"), record.getInt("folderIndex")))
-                continue
-            }
-            for (uri in items(record).values) {
-                Uri.parse(uri).lastPathSegment?.let { reserved.add(it) }
-            }
-        }
-        return reserved
-    }
-
     private fun publish(call: MethodCall, cancelled: AtomicBoolean): Map<String, String> {
         val key = key(call)
         val destination = call.argument<String>("destination") ?: throw IllegalArgumentException()
@@ -348,7 +310,6 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
         val relative = "${Environment.DIRECTORY_DOWNLOADS}/BiliSail/$id/"
         record = JSONObject().put("destination", destination).put("relativePath", relative)
             .put("taskId", id).put("ready", false).put("items", JSONObject())
-        val stem = call.argument<String>("fileStem")
         save(key, record)
         for ((name, path) in files) {
             if (cancelled.get()) throw IOException("保存已暂停，临时文件已保留")
@@ -368,14 +329,7 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
             }
             val mime = downloadMimeType(name)
             val uri = if (destination.startsWith("file:")) {
-                if (stem != null && !record.has("folderIndex")) {
-                    val parent = externalDirectory(Uri.parse(destination).path!!)
-                    val index = reserveDownloadFolder(parent, stem, reservedNames(destination))
-                    record.put("fileStem", stem).put("folderIndex", index)
-                    save(key, record)
-                }
-                val filename = if (stem == null) "${id}_$name" else downloadFileName(stem, name)
-                val target = File(downloadFolder(record), filename)
+                val target = File(externalDirectory(Uri.parse(destination).path!!), "${id}_$name")
                 if (!target.createNewFile()) throw IOException("目标文件已存在，请更换文件夹后重试")
                 Uri.fromFile(target)
             } else if (destination == "downloads") {
@@ -492,14 +446,6 @@ internal class DownloadStorageHandler(private val activity: Activity, messenger:
             }
             record.getJSONObject("items").remove(name)
             save(key, record)
-        }
-        if (record.has("folderIndex")) {
-            try {
-                // File.delete only removes empty directories. Leave user additions intact.
-                downloadFolder(record).delete()
-            } catch (_: java.io.FileNotFoundException) {
-                // The selected parent is accessible but the task folder was moved.
-            }
         }
         if (!prefs.edit().remove(key).commit()) throw IOException("保存删除结果失败")
     }

@@ -1,55 +1,10 @@
 import 'package:bilisail/app/platform_defaults.dart';
-import 'package:bilisail/domain/recommendation_settings.dart';
 import 'package:bilisail/features/settings/domain/app_settings.dart';
 import 'package:bilisail/features/settings/domain/shortcut_settings.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('quick favorites default to mobile touch devices', () {
-    for (final platform in TargetPlatform.values) {
-      expect(
-        quickFavoriteForPlatform(platform),
-        platform == TargetPlatform.android || platform == TargetPlatform.iOS,
-      );
-    }
-    expect(
-      quickFavoriteForPlatform(TargetPlatform.android, television: true),
-      isFalse,
-    );
-  });
-
-  test('only Android and iOS disable full text tooltips by default', () {
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    for (final platform in TargetPlatform.values) {
-      debugDefaultTargetPlatformOverride = platform;
-      expect(defaultFullTextTooltips, switch (platform) {
-        TargetPlatform.android || TargetPlatform.iOS => false,
-        _ => true,
-      });
-    }
-  });
-
-  test('only Android and iOS default to App recommendations', () {
-    addTearDown(() => debugDefaultTargetPlatformOverride = null);
-    for (final platform in TargetPlatform.values) {
-      debugDefaultTargetPlatformOverride = platform;
-      final mobile =
-          platform == TargetPlatform.android || platform == TargetPlatform.iOS;
-      expect(
-        featuredSourceForPlatform(FeaturedSource.automatic, platform),
-        mobile ? FeaturedSource.mobile : FeaturedSource.desktop,
-      );
-      for (final explicit in [FeaturedSource.desktop, FeaturedSource.mobile]) {
-        expect(featuredSourceForPlatform(explicit, platform), explicit);
-      }
-      expect(
-        defaultRecommendationSource,
-        mobile ? RecommendationSource.app : RecommendationSource.web,
-      );
-    }
-  });
-
   test(
     'macOS and iOS use Command defaults while other platforms retain Ctrl',
     () {
@@ -100,12 +55,6 @@ void main() {
         TargetPlatform.linux => .8,
         _ => 1.0,
       });
-      expect(defaultPlayerDoubleTapAction, switch (platform) {
-        TargetPlatform.windows ||
-        TargetPlatform.macOS ||
-        TargetPlatform.linux => PlayerDoubleTapAction.toggleFullscreen,
-        _ => PlayerDoubleTapAction.playPause,
-      });
       expect(
         defaultPlayerControlsMode,
         [
@@ -137,4 +86,15 @@ void main() {
       }
     },
   );
+  test('Android defaults to single page and other platforms to dual tabs', () {
+    addTearDown(() => debugDefaultTargetPlatformOverride = null);
+    for (final platform in TargetPlatform.values) {
+      debugDefaultTargetPlatformOverride = platform;
+      final expected = platform == TargetPlatform.android
+          ? WorkspaceNavigationMode.singlePage
+          : WorkspaceNavigationMode.dualTabs;
+      expect(workspaceNavigationModeForPlatform(platform), expected);
+      expect(defaultWorkspaceNavigationMode, expected);
+    }
+  });
 }

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import '../../../core/storage/image_byte_cache.dart';
@@ -19,19 +20,35 @@ final class NetworkOriginalImageRepository
   Future<OriginalImage> load(
     Uri source,
     RequestCancellation cancellation,
-  ) async => _load(_publicSource(source), cancellation);
+  ) async => _load(_publicSource(source), cancellation, loader, maxBytes);
 
   @override
   Future<OriginalImage?> loadAutomatically(
     Uri source,
     RequestCancellation cancellation,
   ) async {
+    final uri = _publicSource(source);
+    final transport = PublicImageTransport(maxConnections: 1);
     try {
-      return await _load(_publicSource(source), cancellation, automatic: true);
+      final probe = ImageLoadRequest(
+        maxBytes: automaticMaxBytes,
+        timeout: const Duration(seconds: 3),
+      );
+      cancellation.onCancel(probe.cancel);
+      // Some CDN resources permit GET but reject HEAD.
+      final length = await transport
+          .contentLength(uri, probe)
+          .onError<HttpException>((_, _) => null)
+          .onError<TimeoutException>((_, _) => null);
+      if (length == null || length > automaticMaxBytes) return null;
+      return await _load(uri, cancellation, transport.load, automaticMaxBytes);
     } on ImageResponseTooLarge {
+      // The GET response can exceed the size reported by HEAD.
       return null;
     } on OriginalImageLimit {
       return null;
+    } finally {
+      transport.close();
     }
   }
 
@@ -47,17 +64,14 @@ final class NetworkOriginalImageRepository
 
   Future<OriginalImage> _load(
     Uri uri,
-    RequestCancellation cancellation, {
-    bool automatic = false,
-  }) async {
-    final request = ImageLoadRequest(
-      maxBytes: automatic ? automaticMaxBytes : maxBytes,
-      timeout: timeout,
-      requireKnownLength: automatic,
-    );
+    RequestCancellation cancellation,
+    ImageByteLoader transfer,
+    int maxBytes,
+  ) async {
+    final request = ImageLoadRequest(maxBytes: maxBytes, timeout: timeout);
     cancellation.onCancel(request.cancel);
     request.check();
-    final bytes = await loader(uri, request).timeout(
+    final bytes = await transfer(uri, request).timeout(
       timeout,
       onTimeout: () {
         request.cancel();
@@ -65,7 +79,7 @@ final class NetworkOriginalImageRepository
       },
     );
     request.check();
-    if (bytes.isEmpty || bytes.length > request.maxBytes) {
+    if (bytes.isEmpty || bytes.length > maxBytes) {
       throw const OriginalImageLimit();
     }
     final buffer = await ui.ImmutableBuffer.fromUint8List(bytes);

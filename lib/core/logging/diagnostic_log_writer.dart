@@ -27,10 +27,9 @@ final class DiagnosticLogWriter {
     await _prune(keep: 4);
   }
 
-  void record(Map<String, Object?> event, {bool lowPriority = false}) {
+  void record(Map<String, Object?> event) {
     if (_closed || _unavailable) return;
-    // Leave room for EOF and recovery decisions during bursts of native logs.
-    if (_pending >= (lowPriority ? 60 : 64)) {
+    if (_pending >= 64) {
       _dropped++;
       return;
     }

@@ -14,7 +14,6 @@ import 'package:flutter/services.dart';
 
 import '../presentation/window_input_focus.dart';
 import 'window_service.dart';
-import 'window_size_policy.dart';
 
 typedef DetachedPlaybackWindowFactory = DetachedPlaybackWindow Function({
   required String title,
@@ -53,6 +52,10 @@ abstract class DetachedPlaybackWindow extends ChangeNotifier {
     required String title,
     required VoidCallback onCloseRequested,
     Size size = const Size(1120, 760),
+    BoxConstraints constraints = const BoxConstraints(
+      minWidth: 420,
+      minHeight: 360,
+    ),
   }) {
     if (!Platform.isWindows && !Platform.isMacOS) {
       throw UnsupportedError('Detached playback requires Windows or macOS.');
@@ -77,6 +80,7 @@ abstract class DetachedPlaybackWindow extends ChangeNotifier {
       title: title,
       onCloseRequested: onCloseRequested,
       size: size,
+      constraints: constraints,
     );
   }
 
@@ -108,41 +112,11 @@ final class DesktopPlaybackWindowController {
     ]);
   }
 
-  /// On app exit, remove video surfaces before releasing their players, then
-  /// let the SDK destroy native views while the shared engine is still alive.
-  Future<void> close({
-    WindowService? mainWindow,
-    Future<void> Function()? releasePlayback,
-  }) => _closing ??= _close(mainWindow, releasePlayback);
+  Future<void> close() => _closing ??= _close();
 
-  Future<void> _close(
-    WindowService? mainWindow,
-    Future<void> Function()? releasePlayback,
-  ) async {
+  Future<void> _close() async {
     _closed = true;
-    final hosts = _hosts.toList();
-    final released = _unmountPlayback(mainWindow)
-        .whenComplete(() async => releasePlayback?.call());
-    await Future.wait([
-      released,
-      for (final host in hosts) host._shutdown(released),
-    ]);
-  }
-
-  Future<void> _unmountPlayback(WindowService? mainWindow) async {
-    // The main view stays mounted during exit. Its overlay needs an explicit
-    // removal, whereas _shutdown removes the entire detached playback subtree.
-    final main = mainWindow?.hasDesktopWindow == true ? mainWindow : null;
-    final commands = main?.beginClose();
-    final removeOverlay = main?.onMiniPlayerShutdown;
-    removeOverlay?.call();
-    if (removeOverlay != null ||
-        _hosts.any((host) => host._playbackKey.currentContext != null)) {
-      final binding = WidgetsBinding.instance;
-      if (!binding.framesEnabled) binding.scheduleForcedFrame();
-      await binding.endOfFrame;
-    }
-    await commands;
+    await Future.wait([for (final host in _hosts.toList()) host._shutdown()]);
   }
 }
 
@@ -198,7 +172,6 @@ class _DesktopPlaybackWindowState extends State<DesktopPlaybackWindow> {
   Object? _opening;
   final _openingTasks = <Future<void>>{};
   Future<void> _retiring = Future.value();
-  Future<void>? _shutdownRelease;
   bool _shuttingDown = false;
 
   @override
@@ -256,12 +229,7 @@ class _DesktopPlaybackWindowState extends State<DesktopPlaybackWindow> {
       // Keep settling callers moving until the queued event gets its turn.
       binding.ensureVisualUpdate();
     });
-    // A hidden or minimized application has no normal frame requests.
-    if (binding.framesEnabled) {
-      binding.ensureVisualUpdate();
-    } else {
-      binding.scheduleForcedFrame();
-    }
+    binding.ensureVisualUpdate();
   }
 
   void _cancelWindowUpdate() {
@@ -419,7 +387,6 @@ class _DesktopPlaybackWindowState extends State<DesktopPlaybackWindow> {
         try {
           await saved;
           await waitForPlaybackRelease?.call();
-          await _shutdownRelease;
           await window.prepareToClose();
           // Channel completion can run inside a Flutter frame microtask.
           await Future<void>.delayed(Duration.zero);
@@ -451,8 +418,7 @@ class _DesktopPlaybackWindowState extends State<DesktopPlaybackWindow> {
     await _retiring;
   }
 
-  Future<void> _shutdown([Future<void>? release]) {
-    _shutdownRelease ??= release;
+  Future<void> _shutdown() {
     if (!_shuttingDown) {
       _shuttingDown = true;
       _cancelWindowUpdate();
@@ -581,6 +547,7 @@ class _FlutterDetachedPlaybackWindow extends DetachedPlaybackWindow {
     required String title,
     required VoidCallback onCloseRequested,
     required Size size,
+    required BoxConstraints constraints,
   }) {
     final delegate = _PlaybackWindowDelegate(
       onCloseRequested: onCloseRequested,
@@ -594,14 +561,14 @@ class _FlutterDetachedPlaybackWindow extends DetachedPlaybackWindow {
     if (Platform.isWindows) {
       _controller = flutter_window.WindowController.shrinkWrap(
         resizable: true,
-        constraints: WindowSizePolicy.desktopConstraints,
+        constraints: constraints,
         title: title,
         delegate: delegate,
       )..setSize(size);
     } else {
       _controller = flutter_window.WindowController(
         size: size,
-        constraints: WindowSizePolicy.desktopConstraints,
+        constraints: constraints,
         title: title,
         delegate: delegate,
       );
@@ -610,7 +577,6 @@ class _FlutterDetachedPlaybackWindow extends DetachedPlaybackWindow {
       viewId: viewId,
       nativeWindowHandle: _nativeWindowHandle,
       isAvailable: () => _open,
-      setTitle: setTitle,
       setFullScreen: Platform.isMacOS
           ? (value) => _macOSPresentationCall('setFullScreen', enabled: value)
           : (value) async => _controller.setFullscreen(value),
@@ -636,8 +602,8 @@ class _FlutterDetachedPlaybackWindow extends DetachedPlaybackWindow {
     windowService.configureMiniPlayerConstraints = (mini) async {
       _controller.setConstraints(
         mini
-            ? WindowSizePolicy.miniPlayerConstraints
-            : WindowSizePolicy.desktopConstraints,
+            ? const BoxConstraints(minWidth: 240, minHeight: 135)
+            : constraints,
       );
     };
     _rememberPresentation();

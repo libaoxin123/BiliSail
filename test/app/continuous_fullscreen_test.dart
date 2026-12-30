@@ -126,17 +126,12 @@ void main() {
         'collection',
         'related',
         'queue',
-        if (platform == TargetPlatform.android &&
-            mode == WorkspaceNavigationMode.singlePage)
-          'leaveQueue',
         'pgcEpisode',
         'pgcSeason',
       ]) {
-        final leaveQueue = sequence == 'leaveQueue';
         final background =
             mode == WorkspaceNavigationMode.singlePage &&
-            ((platform == TargetPlatform.android &&
-                    (sequence == 'queue' || leaveQueue)) ||
+            ((platform == TargetPlatform.android && sequence == 'queue') ||
                 (platform == TargetPlatform.iOS && sequence == 'pgcEpisode'));
         testWidgets(
           'continuous fullscreen retains owner $platform $mode $sequence '
@@ -162,26 +157,16 @@ void main() {
                 .copyWith(
                   continuousPlayback: true,
                   continuousRelatedPlayback: sequence == 'related',
-                  videoContinuation: leaveQueue
-                      ? VideoContinuation(
-                          order: [
-                            VideoContinuationSource.part,
-                            VideoContinuationSource.collection,
-                          ],
-                          enabled: const VideoContinuation.defaults().enabled,
-                          allowLeavingQueue: true,
-                        )
-                      : null,
                   playerControlsMode: PlayerControlsMode.dynamic,
                   danmakuEnabled: false,
                 );
             final window = _Window(platform);
             final registry = WatchLaterQueueRegistry();
             final videos = [
-              _video(_a, collection: sequence == 'collection' || leaveQueue),
-              _video(_b, collection: sequence == 'collection' || leaveQueue),
+              _video(_a, collection: sequence == 'collection'),
+              _video(_b, collection: sequence == 'collection'),
             ];
-            final queue = sequence == 'queue' || leaveQueue
+            final queue = sequence == 'queue'
                 ? registry.capture(
                     scope: 'guest',
                     sessionEpoch: 0,
@@ -274,16 +259,9 @@ void main() {
                     .queryParameters['tab'] ??
                 'tab-1';
             final fullscreen = find.byIcon(BiliIcons.fullscreen);
-            final singleDesktop =
-                !mobile && mode == WorkspaceNavigationMode.singlePage;
-            final sidebarToggle = find
-                .byKey(const ValueKey('workspace-sidebar-toggle'))
-                .hitTestable();
-            if (singleDesktop) expect(sidebarToggle, findsOneWidget);
             await tester.tap(fullscreen);
             await _frames(tester);
             expect(window.fullscreen, isTrue);
-            if (singleDesktop) expect(sidebarToggle, findsNothing);
             final route = ModalRoute.of(
               tester.element(find.byKey(const ValueKey('player-next-episode'))),
             );
@@ -331,9 +309,6 @@ void main() {
               );
             }
             final uri = router.routeInformationProvider.value.uri;
-            if (leaveQueue) {
-              expect(uri.queryParameters.containsKey('queue'), isFalse);
-            }
             expect(
               uri.path,
               pgc
@@ -362,7 +337,6 @@ void main() {
             await _frames(tester);
             expect(window.commands, [true, false]);
             expect(window.fullscreen, isFalse);
-            if (singleDesktop) expect(sidebarToggle, findsOneWidget);
             expect(tester.state(find.byType(PlaybackPanel)), same(owner));
             expect(tester.takeException(), isNull);
             await tester.pumpWidget(const SizedBox());

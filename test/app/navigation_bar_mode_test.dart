@@ -1,5 +1,3 @@
-import 'package:bilisail/shared/ui/settings_group.dart';
-
 import '../support/material_tooltip_finder.dart';
 
 import 'package:bilisail/app/router.dart';
@@ -91,28 +89,6 @@ void main() {
         await show(threshold: 600);
         await tester.pumpAndSettle();
         expect(tester.getSize(_sidebar).width, 76);
-        expect(_toggle, findsOneWidget);
-        await tester.tap(_toggle);
-        await tester.pumpAndSettle();
-        tester.view.physicalSize = const Size(800, 700);
-        await tester.pumpAndSettle();
-        expect(tester.getSize(_sidebar).width, 0);
-        expect(_toggle, findsOneWidget);
-        await tester.tap(_toggle);
-        await tester.pumpAndSettle();
-        final toolbar = find.byKey(
-          const ValueKey('workspace-integrated-header'),
-        );
-        final body = find.byKey(const ValueKey('workspace-body'));
-        final mobile = platform != TargetPlatform.windows;
-        expect(tester.getSize(_sidebar).width, 76);
-        expect(_toggle.hitTestable(), findsOneWidget);
-        expect(tester.getSize(toolbar).height, mobile ? 52 : 44);
-        expect(
-          find.byKey(const ValueKey('workspace-sidebar-toolbar')),
-          findsNothing,
-        );
-        expect(tester.getTopLeft(body).dy, tester.getSize(toolbar).height);
         expect(
           tester.element(
             find.byKey(const ValueKey('navigation-threshold-content')),
@@ -357,7 +333,7 @@ void main() {
           final repository = _SettingsRepository(workspaceMode)
             ..failSave = failSave;
           final router = createBiliRouter(
-            initialLocation: '/settings?section=layout',
+            initialLocation: '/settings',
             playerBuilder: (_, detail, part) => const SizedBox(),
           );
           addTearDown(router.dispose);
@@ -381,10 +357,7 @@ void main() {
             ('自动', NavigationBarMode.automatic),
           ]) {
             final group = find
-                .ancestor(
-                  of: find.text('导航栏模式'),
-                  matching: find.byType(SettingControlRow),
-                )
+                .ancestor(of: find.text('导航栏模式'), matching: find.byType(Column))
                 .first;
             final choice = find.descendant(
               of: group,

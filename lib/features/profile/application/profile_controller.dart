@@ -1,13 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/app_failure.dart';
-import '../../../domain/content_filter.dart';
 import '../../../domain/favorite_content_filter.dart';
 import '../../../domain/request_cancellation.dart';
 import '../../../domain/user.dart';
 import '../../../domain/video.dart';
 import '../../auth/application/auth_controller.dart';
-import '../../settings/application/settings_controller.dart';
 import '../../video/application/watch_later_queue_registry.dart';
 import '../../video/domain/watch_later_queue.dart';
 import '../domain/profile_repository.dart';
@@ -56,7 +54,6 @@ final class ProfileState {
     this.folderFilter = defaultFavoriteContentFilter,
     this.collection,
     this.collectionTitle,
-    this.collectionOrder = ProfileCollectionOrder.original,
     this.queueLoading = false,
     this.queueMessage,
     this.followGroupsAvailable = false,
@@ -77,7 +74,6 @@ final class ProfileState {
   final String? detailsMessage;
   final ProfileCollectionId? collection;
   final String? collectionTitle;
-  final ProfileCollectionOrder collectionOrder;
 
   /// Retained presentation state must be discarded when account state resets.
   final int sessionGeneration;
@@ -123,7 +119,6 @@ final class ProfileState {
     bool closeFolder = false,
     ProfileCollectionId? collection,
     String? collectionTitle,
-    ProfileCollectionOrder? collectionOrder,
     bool closeCollection = false,
     bool? queueLoading,
     String? queueMessage,
@@ -169,9 +164,6 @@ final class ProfileState {
     collectionTitle: closeCollection
         ? null
         : collectionTitle ?? this.collectionTitle,
-    collectionOrder: closeCollection
-        ? ProfileCollectionOrder.original
-        : collectionOrder ?? this.collectionOrder,
     queueLoading: queueLoading ?? this.queueLoading,
     queueMessage: clearQueueMessage ? null : queueMessage ?? this.queueMessage,
     followGroupsAvailable: followGroupsAvailable,
@@ -212,14 +204,6 @@ class ProfileController extends Notifier<ProfileState> {
   RequestCancellation _queueRead = RequestCancellation();
   final Map<ProfileSection, RequestCancellation> _reads = {};
   final Map<ProfileSection, int> _versions = {};
-  final _dynamicPages = FilteredPageLimit<ProfileEntry>(
-    (entry, filter) => entry.dynamicPost?.blockedBy(filter) == true,
-  );
-  bool get dynamicPagingPaused => _dynamicPages.pausedFor(
-    ref.read(savedDynamicFilterProvider),
-    state.lists[ProfileSection.dynamics]?.items ?? const [],
-  );
-
   @override
   ProfileState build() {
     ref.watch(authControllerProvider);
@@ -863,7 +847,6 @@ class ProfileController extends Notifier<ProfileState> {
     state = state.copy(
       collection: collection,
       collectionTitle: entry.title,
-      collectionOrder: ProfileCollectionOrder.original,
       section: ProfileSection.collections,
     );
     load(refresh: true);
@@ -871,16 +854,6 @@ class ProfileController extends Notifier<ProfileState> {
 
   void closeCollection() {
     state = state.copy(closeCollection: true);
-    load(refresh: true);
-  }
-
-  void sortCollection(ProfileCollectionOrder order) {
-    if (state.section != ProfileSection.collections ||
-        state.collection == null ||
-        state.collectionOrder == order) {
-      return;
-    }
-    state = state.copy(collectionOrder: order);
     load(refresh: true);
   }
 
@@ -1004,9 +977,6 @@ class ProfileController extends Notifier<ProfileState> {
           ? state.folderId
           : null;
       final folderFilter = state.folderFilter;
-      final collection = section == ProfileSection.collections
-          ? state.collection
-          : null;
       final groupId = section == ProfileSection.following
           ? state.followingGroupId
           : null;
@@ -1034,14 +1004,12 @@ class ProfileController extends Notifier<ProfileState> {
               section,
               page: page,
               cursor: base.cursor,
-              order: collection != null
-                  ? state.collectionOrder.name
-                  : folderId != null
-                  ? folderFilter.order.name
-                  : state.order,
+              order: folderId == null ? state.order : folderFilter.order.name,
               keyword: folderId == null ? state.keyword : folderFilter.keyword,
               folderId: folderId,
-              collection: collection,
+              collection: section == ProfileSection.collections
+                  ? state.collection
+                  : null,
               cancellation: read,
             );
       if (!_current(generation, scope, epoch) ||
@@ -1072,13 +1040,6 @@ class ProfileController extends Notifier<ProfileState> {
           section != ProfileSection.dynamics ||
           (result.cursor != null && result.cursor != base.cursor);
       final hasMore = result.hasMore && cursorAdvanced && unique.length < 500;
-      if (section == ProfileSection.dynamics) {
-        _dynamicPages.record(
-          ref.read(savedDynamicFilterProvider),
-          bounded.skip(base.items.length),
-          reset: page == 1,
-        );
-      }
       final emptyPages = bounded.length == base.items.length
           ? previousEmptyPages + 1
           : 0;

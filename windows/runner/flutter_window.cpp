@@ -1,5 +1,4 @@
 #include "flutter_window.h"
-#include "app_update.h"
 
 #include <optional>
 
@@ -36,10 +35,6 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
-  app_update_channel_ =
-      RegisterAppUpdate(flutter_controller_->engine()->messenger());
-  audio_passthrough_channel_ =
-      RegisterAudioPassthrough(flutter_controller_->engine()->messenger());
   app_icon_channel_ = std::make_unique<AppIconChannel>(
       flutter_controller_->engine()->messenger());
   system_media_channel_ = std::make_unique<SystemMediaControlsChannel>(
@@ -106,11 +101,9 @@ void FlutterWindow::OnDestroy() {
   main_geometry_.Retire(0, 1);
   intercept_main_window_close_ = false;
   application_exit_channel_.reset();
-  app_update_channel_.reset();
   system_media_channel_.reset();
   image_picker_channel_.reset();
   hdr_video_channel_.reset();
-  audio_passthrough_channel_.reset();
   image_export_channel_.reset();
   desktop_window_channel_.reset();
   app_icon_channel_.reset();
@@ -127,9 +120,6 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
-  if (message == WM_DISPLAYCHANGE && hdr_video_channel_) {
-    hdr_video_channel_->DisplayChanged();
-  }
   if (message == SystemMediaControlsChannel::kCommandMessage && system_media_channel_) {
     system_media_channel_->DispatchCommands();
     return 0;
@@ -148,7 +138,9 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                                                       lparam);
     if (result) {
       if (message == WM_GETMINMAXINFO && lparam != 0) {
-        window_layout::ApplyDesktopMinimumTrackSize(
+        // The plugin scales its logical minimum to physical pixels first.
+        // Clamp against this monitor's current work area, including taskbars.
+        window_layout::ConstrainMinimumTrackSizeToMonitor(
             hwnd, *reinterpret_cast<MINMAXINFO*>(lparam));
       }
       return *result;

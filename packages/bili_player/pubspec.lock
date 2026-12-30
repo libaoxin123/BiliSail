@@ -289,18 +289,18 @@ packages:
     dependency: "direct main"
     description:
       path: media_kit
-      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      resolved-ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      url: "https://github.com/CKopoer/media-kit.git"
+      ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      resolved-ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      url: "https://github.com/Predidit/media-kit.git"
     source: git
     version: "1.1.11"
   media_kit_video:
     dependency: "direct main"
     description:
       path: media_kit_video
-      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      resolved-ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
-      url: "https://github.com/CKopoer/media-kit.git"
+      ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      resolved-ref: "484639aca5ffc754a65876c22f01dbb070225732"
+      url: "https://github.com/Predidit/media-kit.git"
     source: git
     version: "1.2.5"
   meta:
@@ -464,10 +464,10 @@ packages:
     dependency: transitive
     description:
       name: test_api
-      sha256: "0a10344e901e5b2e63819567951cb6a06673ed6b84f40462188ff5a0c41f371f"
+      sha256: "47481c58bb92d0b1d218f0510ff5647e768f8e1256d07077a151fb520923b51d"
       url: "https://pub.dev"
     source: hosted
-    version: "0.7.14"
+    version: "0.7.15"
   typed_data:
     dependency: transitive
     description:
@@ -517,7 +517,7 @@ packages:
     source: hosted
     version: "15.3.0"
   wakelock_plus:
-    dependency: "direct main"
+    dependency: "direct overridden"
     description:
       name: wakelock_plus
       sha256: "9a91139ee876c24a9ebe1484e4b9b7923b07d368566a5e0b2301870b0f5029c8"
@@ -533,7 +533,7 @@ packages:
     source: hosted
     version: "0.0.3"
   wakelock_plus_platform_interface:
-    dependency: "direct dev"
+    dependency: transitive
     description:
       name: wakelock_plus_platform_interface
       sha256: "764c25504562abc8ac3406f5d175f126b276e6ba916c7c2675690b73368ca384"

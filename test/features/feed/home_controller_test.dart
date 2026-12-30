@@ -3,17 +3,12 @@ import 'dart:async';
 import 'package:bilisail/domain/app_failure.dart';
 import 'package:bilisail/domain/comment_target.dart';
 import 'package:bilisail/domain/dynamic_post.dart';
-import 'package:bilisail/domain/recommendation_settings.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
-import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/feed/application/home_controller.dart';
 import 'package:bilisail/features/feed/domain/home_channel.dart';
 import 'package:bilisail/features/feed/domain/home_repository.dart';
-import 'package:bilisail/features/settings/application/settings_controller.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
-
-import '../../support/memory_settings_repository.dart';
 
 const query = (
   channel: HomeChannel.dynamic,
@@ -57,119 +52,6 @@ final class Repository implements HomeRepository {
 }
 
 void main() {
-  test('only the recommended live list restarts on a guest switch', () async {
-    final account = Repository();
-    final guest = Repository();
-    final container = ProviderContainer(
-      overrides: [
-        settingsRepositoryProvider.overrideWithValue(
-          MemorySettingsRepository(),
-        ),
-        homeRepositoryProvider.overrideWithValue(account),
-        guestLiveRecommendationsProvider.overrideWithValue(guest),
-      ],
-    );
-    addTearDown(container.dispose);
-    await container.read(settingsControllerProvider.future);
-    HomeQuery live(String section, [String? area]) => (
-      channel: HomeChannel.live,
-      section: section,
-      scope: query.scope,
-      folderId: area,
-    );
-    final list = live('推荐');
-    for (final value in [
-      list,
-      live('我的关注'),
-      live('观看记录'),
-      live('全部分区'),
-      live('推荐', '1:2'),
-    ]) {
-      container.listen(homeControllerProvider(value), (_, _) {});
-    }
-    await _settle();
-    final settings = container.read(settingsControllerProvider.notifier);
-    await settings.setRecommendations(
-      RecommendationSettings(liveAsGuest: true),
-    );
-    await container.pump();
-    await _settle();
-    expect(guest.calls.single.query, list);
-    expect(account.calls, hasLength(5));
-    expect(
-      account.calls.where((e) => e.cancellation.isCancelled).single.query,
-      list,
-    );
-    final pending = guest.calls.single;
-    await settings.setRecommendations(
-      RecommendationSettings(homeAsGuest: true),
-    );
-    await container.pump();
-    await _settle();
-    expect(pending.cancellation.isCancelled, isTrue);
-    expect(account.calls, hasLength(6));
-    expect(account.calls.last.query, list);
-    account.calls.last.result.complete(const HomePage([], hasMore: false));
-    pending.result.complete(const HomePage([entry], hasMore: false));
-    await _settle();
-    expect(
-      container.read(homeControllerProvider(list)).items.requireValue,
-      isEmpty,
-    );
-  });
-
-  for (final channel in [HomeChannel.watchLater, HomeChannel.favorites]) {
-    test(
-      '${channel.name} rechecks the visible query without losing cards or playback origins on failure',
-      () async {
-        final value = (
-          channel: channel,
-          section: channel.sections.first,
-          scope: query.scope,
-          folderId: null,
-        );
-        final (container, repository, controller) = await _setup(value);
-        await controller.refreshOnReturn();
-        const first = VideoId('BV1234567890');
-        final provider = homeControllerProvider(value);
-        repository.calls.single.result.complete(
-          HomePage([_videoPost('1')], hasMore: true, nextCursor: 'old'),
-        );
-        await _settle();
-        final original = container.read(provider).items;
-        final pending = controller.refreshOnReturn();
-        await controller.refreshOnReturn();
-        await controller.loadMore();
-        expect(repository.calls, hasLength(2));
-        expect(repository.calls.last.page, 1);
-        expect(repository.calls.last.cursor, isNull);
-        expect(container.read(provider).items, same(original));
-        repository.calls.last.result.completeError(
-          const AppFailure(AppFailureKind.network, 'offline'),
-        );
-        await pending;
-        expect(container.read(provider).items, same(original));
-        if (channel == HomeChannel.favorites) {
-          expect(controller.queuePageFor(first)?.cursor, 'old');
-        }
-        final more = controller.loadMore();
-        final page = repository.calls.last;
-        expect((page.page, page.cursor), (2, 'old'));
-        final refresh = controller.refreshOnReturn();
-        expect(page.cancellation.isCancelled, isTrue);
-        repository.calls.last.result.complete(
-          HomePage([_videoPost('2', bvid: 'BV1234567891')], hasMore: false),
-        );
-        await refresh;
-        page.result.complete(HomePage([_videoPost('3')], hasMore: false));
-        await more;
-        expect(container.read(provider).items.requireValue.single.id, '2');
-        expect(container.read(provider).refreshing, isFalse);
-        expect(controller.queuePageFor(first), isNull);
-      },
-    );
-  }
-
   for (final value in [
     (
       channel: HomeChannel.videoDynamic,

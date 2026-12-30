@@ -26,9 +26,6 @@ DynamicPost mapDynamicPost(ApiDynamicPost p) {
     publishText: p.publishText,
     actionText: p.actionText,
     text: p.text,
-    descriptionText: p.descriptionText,
-    opusSummary: p.opusSummary,
-    hasGoods: p.hasGoods,
     topic: topic == null
         ? null
         : DynamicTopic(name: topic.name, id: topic.id, url: topic.url),
@@ -46,7 +43,6 @@ DynamicPost mapDynamicPost(ApiDynamicPost p) {
             url: card.url,
             actionLabel: card.actionLabel,
             actionUrl: card.actionUrl,
-            lotteryPrize: card.lotteryPrize,
             reservation: switch (card.reservation) {
               final r? => DynamicReservation(
                 id: r.id,

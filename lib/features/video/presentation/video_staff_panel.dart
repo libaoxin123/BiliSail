@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../domain/user.dart';
 import '../../../domain/video.dart';
-import '../../../shared/ui/full_text_tooltip.dart';
 import '../../../shared/ui/network_avatar.dart';
 import '../../../shared/ui/user_follow_button.dart';
 
@@ -149,7 +148,7 @@ final class _StaffMember extends StatelessWidget {
                   right: 0,
                   child: Align(
                     alignment: Alignment.topRight,
-                    child: FullTextTooltip(
+                    child: Tooltip(
                       message: member.title,
                       child: Container(
                         padding: const EdgeInsets.symmetric(
@@ -191,7 +190,7 @@ final class _StaffMember extends StatelessWidget {
             ],
           ),
         ),
-        FullTextTooltip(
+        Tooltip(
           message: member.name,
           child: InkWell(
             onTap: onOpen,

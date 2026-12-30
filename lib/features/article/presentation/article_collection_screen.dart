@@ -62,11 +62,9 @@ class _ArticleCollectionScreenState
                   constraints: const BoxConstraints(maxWidth: 900),
                   child: ListView.builder(
                     key: PageStorageKey(widget.id.location),
-                    padding: EdgeInsets.fromLTRB(
-                      16,
-                      12,
-                      16,
-                      12 + MediaQuery.paddingOf(context).bottom,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 12,
                     ),
                     itemCount: book.entries.length + 1,
                     itemBuilder: (context, index) {

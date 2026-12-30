@@ -3,10 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:bili_player/src/native_media_options.dart';
-import 'package:bili_player/src/native_playback_policy.dart';
 import 'package:bili_player/src/native_player_properties.dart';
-import 'package:bili_player/src/player_contract.dart';
-import 'package:bili_player/src/validated_source.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 
@@ -56,24 +53,13 @@ void main() {
           await player.setRate(4);
           await player.setVolume(0);
           Uri uri(String name) => Uri.parse('https://127.0.0.1:$port/$name');
-          MediaTrack media(String name) => MediaTrack(
-            uri: uri(name),
-            requestPolicy: MediaRequestPolicy(),
-            bandwidth: 320000,
-          );
-          final plan = ValidatedSource.validate(
-            DashPairSource(video: media('video'), audio: media('audio')),
-            const OpenOptions(rate: 4),
-            1,
-          );
-          player.registerFileOptions({
-            ...nativeHttpOptions(plan),
-            ...nativeCacheOptions(
+          player.registerFileOptions(
+            nativeCacheOptions(
               live: false,
               window: const Duration(seconds: 16),
               rate: 4,
             ),
-          });
+          );
           await player.open(
             mk.Media(nativeMediaUri(uri('video'), uri('audio'))),
           );
@@ -91,7 +77,7 @@ void main() {
             greaterThanOrEqualTo(const Duration(seconds: 35)),
           );
           expect(retries, isNotEmpty);
-          expect(retries.first['offset'], inExclusiveRange(0, 256 * 1024));
+          expect(retries.first['offset'], greaterThan(0));
           expect(await player.getPropertyAsync('paused-for-cache'), 'no');
           final audio = double.tryParse(
             await player.getPropertyAsync('audio-pts'),

@@ -4,14 +4,11 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/presentation/workspace_activity.dart';
 import '../../../domain/app_failure.dart';
 import '../../../domain/video.dart';
-import '../../../shared/ui/app_refresh_indicator.dart';
 import '../../../shared/ui/paged_scroll_viewport.dart';
-import '../../../core/presentation/television_scope.dart';
 import '../../../shared/ui/content_section_tabs.dart';
 import '../../../shared/ui/responsive_card_grid.dart';
 import '../../../shared/ui/retained_tab_view.dart';
 import '../../../shared/ui/smooth_scroll_behavior.dart';
-import '../../../shared/ui/sliver_bottom_inset.dart';
 import '../../../shared/ui/state_view.dart';
 import '../../../shared/ui/video_grid.dart';
 import '../../../shared/ui/workspace_link.dart';
@@ -112,7 +109,6 @@ class _PopularFeedState extends ConsumerState<PopularFeed> {
               progress: _progress,
               swipeEnabled: widget.swipeEnabled,
               viewKey: const ValueKey('popular-section-pages'),
-              pageConfiguration: widget.active,
               pageBuilder: (context, section, active) => _PopularPane(
                 section: section,
                 active: active && widget.active,
@@ -254,21 +250,7 @@ class _PopularPaneState extends ConsumerState<_PopularPane> {
                   : null,
             ),
           ),
-        if (section == PopularSection.ranking &&
-            TelevisionScope.active(context))
-          ContentSectionTabs<String>(
-            entries: [
-              ('0', '全站'),
-              for (final category
-                  in categories?.asData?.value ?? const <VideoCategory>[])
-                (category.id, category.name),
-            ],
-            value: feed.categoryId ?? '0',
-            scrollKey: const ValueKey('popular-ranking-regions'),
-            itemKey: (id) => ValueKey('home-section-$id'),
-            onSelected: pageActive ? controller.selectCategory : null,
-          )
-        else if (section == PopularSection.ranking)
+        if (section == PopularSection.ranking)
           Align(
             alignment: Alignment.centerLeft,
             child: ScrollConfiguration(
@@ -320,7 +302,7 @@ class _PopularPaneState extends ConsumerState<_PopularPane> {
             },
             onRefresh: controller.refresh,
             refreshTooltip: '刷新视频',
-            builder: (scrollController) => AppRefreshIndicator(
+            builder: (scrollController) => RefreshIndicator(
               onRefresh: controller.refresh,
               child: CustomScrollView(
                 key: PageStorageKey(
@@ -358,7 +340,6 @@ class _PopularPaneState extends ConsumerState<_PopularPane> {
                           : const SizedBox.shrink(),
                     ),
                   ),
-                  const SliverBottomInset(),
                 ],
               ),
             ),

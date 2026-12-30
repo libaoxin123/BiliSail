@@ -125,13 +125,6 @@ final class ApiArticleRepository implements ArticleRepository {
   );
 
   @override
-  Future<void> reportHistory(String cvId, RequestCancellation cancellation) =>
-      requests.run(
-        (context) => client.reportHistory(cvId, context: context),
-        cancellation: cancellation,
-      );
-
-  @override
   Future<void> setFavorite(
     ArticleAddress address,
     bool favorite,

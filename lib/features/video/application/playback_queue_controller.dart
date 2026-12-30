@@ -8,10 +8,8 @@ import '../../auth/application/auth_controller.dart';
 import '../../profile/domain/profile_repository.dart';
 import '../../profile/application/profile_controller.dart';
 import '../../feed/application/home_repository_provider.dart';
-import '../../feed/application/watch_later_removal_controller.dart';
 import '../../feed/application/favorite_playback_queue.dart';
 import '../../feed/domain/home_repository.dart';
-import '../domain/video_queue_order.dart';
 import '../domain/watch_later_queue.dart';
 import 'watch_later_queue_registry.dart';
 
@@ -33,8 +31,8 @@ final class PlaybackQueueState {
   final String? message;
   final int direction;
   final bool restartPending;
-  String? messageFor(int pageDirection) =>
-      direction == pageDirection ? message : null;
+  String? get nextMessage => direction > 0 ? message : null;
+  String? get previousMessage => direction < 0 ? message : null;
 }
 
 /// The playback page owns the bounded window and its independent requests.
@@ -43,19 +41,16 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
   final String id;
   RequestCancellation? _read;
   Future<void>? _pending;
-  List<PlaybackQueuePage>? _reverseRestartPages;
   final Map<int, int> _emptyPages = {};
 
   @override
   PlaybackQueueState build() {
+    ref.watch(authControllerProvider);
     _read?.cancel();
     _pending = null;
-    _reverseRestartPages = null;
     _emptyPages.clear();
     final original = ref.read(watchLaterQueueRegistryProvider).peek(id);
     if (original == null) return const PlaybackQueueState();
-    if (original.isWatchLater) return PlaybackQueueState(queue: original);
-    ref.watch(authControllerProvider);
     final scope = original.homeSource != null
         ? ref.read(homeRepositoryProvider).accountScope
         : ref.read(profileRepositoryProvider).accountScope;
@@ -68,38 +63,6 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
           .read(watchLaterQueueRegistryProvider)
           .resolve(id, scope: scope, sessionEpoch: epoch),
     );
-  }
-
-  /// Called only after a related card's write succeeds. Keep the route's
-  /// snapshot in sync so opening the new item stays in the same queue.
-  void onWatchLaterAdded(VideoId current, VideoSummary video) {
-    if (!ref.mounted) return;
-    final queue = state.queue;
-    if (queue == null ||
-        !queue.isWatchLater ||
-        queue.sessionEpoch != ref.read(sessionEpochProvider)() ||
-        queue.scope != ref.read(homeRepositoryProvider).accountScope ||
-        !video.id.isValid) {
-      return;
-    }
-    final existing = queue.indexOf(video.id);
-    if (existing == 0) return;
-    final registry = ref.read(watchLaterQueueRegistryProvider);
-    if (!identical(registry.peek(id), queue)) return;
-    var retained = queue;
-    if (existing < 0 &&
-        queue.items.length >= WatchLaterQueueRegistry.maximumItems) {
-      final removed = ref.read(watchLaterRemovalProvider(queue.scope)).removed;
-      retained = queue.withoutRemoved(removed, current: current);
-      if (retained.items.length >= WatchLaterQueueRegistry.maximumItems) return;
-    }
-    final updated = retained.prependWatchLater(
-      existing < 0
-          ? WatchLaterQueueItem(video: video, aid: video.aid)
-          : queue.items[existing],
-    );
-    registry.update(updated);
-    state = PlaybackQueueState(queue: updated);
   }
 
   void rememberCurrent(VideoId current) {
@@ -127,19 +90,13 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
     return _request(queue.pages.first.page - 1, current, -1);
   }
 
-  Future<void> prepareAdjacent(
-    VideoId current,
-    int step, {
-    VideoQueueSequence sequence = VideoQueueSequence.sequential,
-  }) async {
-    final direction = step * sequence.pageDirection;
+  Future<void> prepareAdjacent(VideoId current, int direction) async {
     final pending = _pending;
     if (pending != null) await pending;
     if (!ref.mounted) return;
     var queue = state.queue;
     if (queue == null) return;
     if (queue.indexOf(current) < 0) {
-      if (sequence.adjacent(queue, current, step) != null) return;
       final page = queue.pageOf(current);
       if (page == null) return;
       await _request(page, current, direction, replace: true);
@@ -147,42 +104,21 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
     }
     for (var attempt = 0; attempt < 3 && ref.mounted; attempt++) {
       queue = state.queue;
-      if (queue == null || sequence.adjacent(queue, current, step) != null) {
-        return;
-      }
-      if (!queue.hasPageInDirection(direction)) return;
+      if (queue == null || queue.adjacent(current, direction) != null) return;
+      if (direction > 0 ? !queue.hasMore : !queue.hasPrevious) return;
       await (direction > 0 ? loadMore(current) : loadPrevious(current));
       if (!ref.mounted || state.message != null) return;
     }
   }
 
-  /// Find the start in playback order when it is outside the loaded window.
-  Future<void> prepareFirst(VideoId current, {bool reversed = false}) async {
+  /// Reload the true first page after the bounded page window evicts it.
+  Future<void> prepareFirst(VideoId current) async {
     final pending = _pending;
     if (pending != null) await pending;
     if (!ref.mounted) return;
     final queue = state.queue;
-    final direction = reversed ? -1 : 1;
-    if (queue == null ||
-        queue.hasPageInDirection(direction) ||
-        !queue.hasPageInDirection(-direction)) {
-      return;
-    }
-    await _request(
-      reversed ? queue.nextPage : 1,
-      current,
-      direction,
-      replace: !reversed,
-      restart: true,
-    );
-  }
-
-  void cancelRestart() {
-    if (!state.restartPending) return;
-    _read?.cancel();
-    _pending = null;
-    _reverseRestartPages = null;
-    state = PlaybackQueueState(queue: state.queue);
+    if (queue == null || queue.hasMore || !queue.hasPrevious) return;
+    await _request(1, current, 1, replace: true, restart: true);
   }
 
   Future<void> _request(
@@ -242,8 +178,6 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
                 ) !=
             null;
     if (!valid()) return;
-    final reverseRestart = restart && direction < 0;
-    if (!reverseRestart) _reverseRestartPages = null;
     state = PlaybackQueueState(
       queue: queue,
       loading: true,
@@ -251,21 +185,6 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
       restartPending: restart,
     );
     try {
-      if (reverseRestart) {
-        final pages = _reverseRestartPages ??= [...queue.pages];
-        await _readToEnd(pages, source, home, read).timeout(
-          const Duration(seconds: 30),
-          onTimeout: () {
-            throw AppFailure(AppFailureKind.timeout, '$label加载超时，请重试');
-          },
-        );
-        if (!valid()) return;
-        final updated = queue.withPages(pages, current: current);
-        _reverseRestartPages = null;
-        ref.read(watchLaterQueueRegistryProvider).update(updated);
-        state = PlaybackQueueState(queue: updated, direction: direction);
-        return;
-      }
       final result = await _readPage(source, home, page, read).timeout(
         const Duration(seconds: 30),
         onTimeout: () {
@@ -292,7 +211,12 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
           : direction > 0
           ? [...queue.pages, incoming]
           : [incoming, ...queue.pages];
-      _trimPages(pages, direction);
+      int count() => pages.fold(0, (sum, value) => sum + value.items.length);
+      while (pages.length > 1 &&
+          (count() > WatchLaterQueue.maximumPagedItems ||
+              pages.length > WatchLaterQueue.maximumPagedItems)) {
+        pages.removeAt(direction > 0 ? 0 : pages.length - 1);
+      }
       final latest = state.queue ?? queue;
       final updated = latest.withPages(
         pages,
@@ -306,7 +230,9 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
       state = PlaybackQueueState(
         queue: updated,
         direction: direction,
-        message: empty >= 3 && updated.hasPageInDirection(direction)
+        message:
+            empty >= 3 &&
+                (direction > 0 ? updated.hasMore : updated.hasPrevious)
             ? '连续多页没有新$label，请重试继续加载'
             : null,
       );
@@ -332,59 +258,6 @@ class PlaybackQueueController extends Notifier<PlaybackQueueState> {
       }
     } finally {
       read.cancel();
-    }
-  }
-
-  void _trimPages(List<PlaybackQueuePage> pages, int direction) {
-    var count = pages.fold(0, (sum, page) => sum + page.items.length);
-    while (pages.length > 1 &&
-        (count > WatchLaterQueue.maximumPagedItems ||
-            pages.length > WatchLaterQueue.maximumPagedItems)) {
-      count -= pages
-          .removeAt(direction > 0 ? 0 : pages.length - 1)
-          .items
-          .length;
-    }
-  }
-
-  // The captured query may include a keyword or sort unavailable on the
-  // medialist endpoint. Walk its existing pages and publish only the tail.
-  Future<void> _readToEnd(
-    List<PlaybackQueuePage> pages,
-    ProfileVideoQueueSource? profile,
-    HomeQueueSource? home,
-    RequestCancellation cancellation,
-  ) async {
-    var empty = 0;
-    while (pages.last.hasMore) {
-      final result = await _readPage(
-        profile,
-        home,
-        pages.last.page + 1,
-        cancellation,
-      );
-      if (cancellation.isCancelled) {
-        throw const AppFailure(AppFailureKind.cancelled, '请求已取消');
-      }
-      final known = {
-        for (final page in pages) ...page.items.map((e) => e.video.id),
-      };
-      final items = result.items
-          .where((item) => known.add(item.video.id))
-          .take(WatchLaterQueue.maximumPagedItems)
-          .toList();
-      empty = items.isEmpty ? empty + 1 : 0;
-      pages.add(
-        PlaybackQueuePage(
-          page: result.page,
-          items: items,
-          hasMore: result.hasMore,
-        ),
-      );
-      _trimPages(pages, 1);
-      if (empty >= 3 && result.hasMore) {
-        throw const AppFailure(AppFailureKind.protocol, '连续多页没有新视频，请重试');
-      }
     }
   }
 

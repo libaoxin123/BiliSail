@@ -197,7 +197,7 @@ void main() {
                           ),
                         ],
                         channel: HomeChannel.recommended,
-                        onReject: (_, _) {},
+                        onReject: (_) {},
                         onUndo: (_) {},
                       ),
                     ],
@@ -260,7 +260,7 @@ void main() {
                       FeedVideoGrid(
                         items: items,
                         channel: HomeChannel.recommended,
-                        onReject: (_, _) {},
+                        onReject: (_) {},
                         onUndo: (_) {},
                       ),
                     ],

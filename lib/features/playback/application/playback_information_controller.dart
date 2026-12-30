@@ -3,27 +3,10 @@ import 'dart:async';
 import 'package:bili_player/bili_player.dart';
 import 'package:flutter/foundation.dart';
 
-import '../../../domain/playback_network.dart';
 import '../../settings/domain/app_settings.dart';
 import '../domain/content_playback.dart';
 import '../domain/playback_repository.dart';
-import '../domain/sponsor_repository.dart';
 import 'playback_session.dart';
-
-final class PlaybackSkipInformation {
-  PlaybackSkipInformation._(PlaybackSession session)
-    : official = session.contentTarget is PgcPlaybackTarget
-          ? List.unmodifiable(session.officialSkipSegments)
-          : null,
-      enabled = session.sponsorSegments,
-      current = session.currentSponsor,
-      sponsorState = session.sponsorState;
-
-  final List<SponsorSegment>? official;
-  final List<SponsorSegment> enabled;
-  final SponsorSegment? current;
-  final SponsorLoadState sponsorState;
-}
 
 final class PlaybackInformation {
   const PlaybackInformation({
@@ -34,12 +17,10 @@ final class PlaybackInformation {
     required this.audioOnly,
     required this.sourceType,
     required this.quality,
-    required this.network,
     this.videoCodec,
     this.audioCodec,
     this.videoBandwidth,
     this.audioBandwidth,
-    this.skipInfo,
     this.native,
   });
 
@@ -47,10 +28,8 @@ final class PlaybackInformation {
   final PlaybackSnapshot snapshot;
   final bool hasSource, isLive, audioOnly;
   final String sourceType, quality;
-  final ({PlaybackNetwork path, String? video, String? audio})? network;
   final String? videoCodec, audioCodec;
   final int? videoBandwidth, audioBandwidth;
-  final PlaybackSkipInformation? skipInfo;
   final PlayerPlaybackInformation? native;
 }
 
@@ -99,7 +78,6 @@ final class PlaybackInformationController
           null => '—',
         },
       },
-      network: session.networkInfo,
       quality: media == null
           ? '—'
           : media.qualityLabels[media.quality] ??
@@ -115,9 +93,6 @@ final class PlaybackInformationController
       audioBandwidth: session.audioOnly
           ? media?.audio?.bandwidth ?? media?.video.bandwidth
           : media?.audio?.bandwidth,
-      skipInfo: media != null && session.supportsSkipSegments
-          ? PlaybackSkipInformation._(session)
-          : null,
       native: native,
     );
   }
@@ -127,8 +102,7 @@ final class PlaybackInformationController
     final current = _capture(null);
     if (previous?.sourceGeneration != current.sourceGeneration ||
         previous?.snapshot.generation != current.snapshot.generation ||
-        previous?.hasSource != current.hasSource ||
-        previous?.network != current.network) {
+        previous?.hasSource != current.hasSource) {
       ++_revision;
       value = current;
     }

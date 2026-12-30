@@ -4,9 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../application/search_discovery_controller.dart';
-import '../../../core/presentation/television_scope.dart';
-import '../../../core/presentation/workspace_activity.dart';
-import '../../../shared/ui/full_text_tooltip.dart';
 import 'search_history_chip.dart';
 
 final class SearchDiscoveryPanel extends StatelessWidget {
@@ -49,36 +46,6 @@ final class _SearchDiscoveryPanelState
   bool _expanded = false;
   bool _savingRecording = false;
   bool _recordingError = false;
-
-  Future<void> _clearHistory() async {
-    final scope = ref.read(searchHistoryScopeProvider);
-    if (TelevisionScope.active(context)) {
-      final accepted = await showDialog<bool>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: const Text('清空当前账号的搜索历史？'),
-          actions: [
-            TextButton(
-              autofocus: true,
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消'),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(context, true),
-              child: const Text('确认清空'),
-            ),
-          ],
-        ),
-      );
-      if (!mounted ||
-          accepted != true ||
-          scope != ref.read(searchHistoryScopeProvider) ||
-          !WorkspaceActivity.isActive(context)) {
-        return;
-      }
-    }
-    await ref.read(searchDiscoveryControllerProvider.notifier).clearHistory();
-  }
 
   Future<void> _setRecording(bool enabled) async {
     final save = ref.read(searchHistoryRecordingWriterProvider);
@@ -132,12 +99,7 @@ final class _SearchDiscoveryPanelState
     final history = _expanded ? state.history : state.history.take(10);
     return SingleChildScrollView(
       key: const ValueKey('search-discovery-panel'),
-      padding: EdgeInsets.fromLTRB(
-        16,
-        16,
-        16,
-        16 + MediaQuery.paddingOf(context).bottom,
-      ),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -147,7 +109,7 @@ final class _SearchDiscoveryPanelState
               TextButton(
                 onPressed: state.history.isEmpty && !state.historyError
                     ? null
-                    : _clearHistory,
+                    : () => unawaited(controller.clearHistory()),
                 child: const Text('清空'),
               ),
             ],
@@ -250,7 +212,7 @@ final class _SearchDiscoveryPanelState
                                         builder: (context) {
                                           final index = column * rows + row;
                                           final item = items[index];
-                                          return FullTextTooltip(
+                                          return Tooltip(
                                             message: item.label,
                                             child: InkWell(
                                               key: ValueKey(
@@ -339,12 +301,7 @@ final class _SearchSuggestionsState extends ConsumerState<_SearchSuggestions> {
     if (items != null && items.isNotEmpty) _items = items;
     return SingleChildScrollView(
       key: const ValueKey('search-discovery-panel'),
-      padding: EdgeInsets.fromLTRB(
-        12,
-        12,
-        12,
-        12 + MediaQuery.paddingOf(context).bottom,
-      ),
+      padding: const EdgeInsets.all(12),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [

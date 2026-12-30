@@ -1,12 +1,7 @@
-import '../../../shared/ui/workspace_link.dart';
-import '../../../shared/ui/app_transitions.dart';
-
 import 'package:flutter/gestures.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
-
-import '../../../core/presentation/television_scope.dart';
 
 import '../../../core/presentation/public_image_variant.dart';
 import '../../../domain/app_failure.dart';
@@ -14,7 +9,6 @@ import '../../../domain/article_address.dart';
 import '../../../domain/user.dart';
 import '../../../shared/ui/app_network_image.dart';
 import '../../../shared/ui/app_notice.dart';
-import '../../../shared/ui/dynamic_lottery.dart';
 import '../../../shared/ui/dynamic_post_menu.dart';
 import '../../../shared/ui/image_viewer.dart';
 import '../../../shared/ui/measured_list_view.dart';
@@ -50,11 +44,13 @@ final class ArticleScreen extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final provider = articleProvider(address);
     final state = address.isValid ? ref.watch(provider) : null;
-    final document = state?.asData?.value.document;
+    final document = state?.asData?.value;
     final url = document?.url ?? address.webUri;
     final post = document?.actionPost(document.stats);
     final canMessage =
-        post != null && post.authorId != null && document?.cvId != null;
+        post != null &&
+        post.authorId != null &&
+        post.commentTarget?.type.value == 12;
     final messageBusy =
         canMessage &&
         ref.watch(
@@ -78,58 +74,7 @@ final class ArticleScreen extends ConsumerWidget {
       ref.invalidate(provider);
     }
 
-    void openLink(Uri target) {
-      if (!openDynamicLottery(context, target, post: post, onLogin: onLogin)) {
-        onOpenLink(target);
-      }
-    }
-
-    final articleLinks = <Uri, String>{
-      if (document != null &&
-          document.accessMessage == null &&
-          TelevisionScope.active(context))
-        for (final block in document.blocks)
-          for (final run in block.text) ?run.link: run.text,
-    };
     final actions = <Widget>[
-      if (articleLinks.isNotEmpty)
-        IconButton(
-          tooltip: '文内链接',
-          icon: const Icon(Icons.link),
-          onPressed: () async {
-            final links = articleLinks.entries.toList(growable: false);
-            final target = await showDialog<Uri>(
-              context: context,
-              builder: (context) => AlertDialog(
-                title: const Text('文内链接'),
-                content: SizedBox(
-                  width: 480,
-                  height: 340,
-                  child: ListView.builder(
-                    itemCount: links.length,
-                    itemBuilder: (context, i) => ListTile(
-                      autofocus: i == 0,
-                      title: Text(
-                        links[i].value,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      onTap: () => Navigator.pop(context, links[i].key),
-                    ),
-                  ),
-                ),
-              ),
-            );
-            if (context.mounted &&
-                target != null &&
-                identical(
-                  ref.read(provider).asData?.value.document,
-                  document,
-                )) {
-              openLink(target);
-            }
-          },
-        ),
       if (state != null) ...[
         IconButton(
           tooltip: '在浏览器打开',
@@ -187,19 +132,18 @@ final class ArticleScreen extends ConsumerWidget {
     return state.when(
       skipLoadingOnReload: false,
       skipLoadingOnRefresh: false,
-      data: (reading) => ArticleReaderLayout(
+      data: (document) => ArticleReaderLayout(
         key: PageStorageKey(address.location),
-        document: reading.document,
-        onRead: reading.markRead,
+        document: document,
         actions: actions,
         onLogin: onLogin,
         onOpenUser: onOpenUser,
         onBack: onBack,
         focusComments: focusComments,
         sliver: _ArticleContent(
-          document: reading.document,
+          document: document,
           onOpenUser: onOpenUser,
-          onOpenLink: openLink,
+          onOpenLink: onOpenLink,
         ),
       ),
       loading: () => frame(const StateView.loading(message: '正在加载专栏…')),
@@ -275,11 +219,9 @@ final class _ArticleContent extends StatelessWidget {
           if (hasAuthor) const SizedBox(height: 12),
           Semantics(
             header: true,
-            child: ContentTransition.arrival(
-              child: Text(
-                document.title,
-                style: PostCardSurface.titleStyleOf(context, inDetail: true),
-              ),
+            child: Text(
+              document.title,
+              style: PostCardSurface.titleStyleOf(context, inDetail: true),
             ),
           ),
         ],
@@ -405,13 +347,6 @@ final class _TextBlockState extends State<_TextBlock> {
     _recognizers.clear();
   }
 
-  TapGestureRecognizer _linkRecognizer(BuildContext context, Uri target) {
-    void open() => widget.onOpenLink?.call(target);
-    return (_recognizers[target] ??= TapGestureRecognizer())
-      ..onTap = open
-      ..onTertiaryTapUp = WorkspaceLinkScope.middleClick(context, open);
-  }
-
   @override
   Widget build(BuildContext context) {
     final block = widget.block;
@@ -449,10 +384,11 @@ final class _TextBlockState extends State<_TextBlock> {
                 ]),
               ),
               recognizer: switch (run.link) {
-                final target? when widget.onOpenLink != null => _linkRecognizer(
-                  context,
-                  target,
-                ),
+                final target? when widget.onOpenLink != null =>
+                  _recognizers.putIfAbsent(target, () {
+                    return TapGestureRecognizer()
+                      ..onTap = () => widget.onOpenLink?.call(target);
+                  }),
                 _ => null,
               },
             ),

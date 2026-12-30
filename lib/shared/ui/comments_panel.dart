@@ -4,60 +4,42 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart' show OverflowBoxFit;
+import 'package:flutter/services.dart';
+import 'package:go_router/go_router.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'app_dialog.dart';
-import '../../core/presentation/television_scope.dart';
-import 'television_send_confirmation.dart';
-import 'television_text_field.dart';
-import 'workspace_link.dart';
 import 'content_link_scope.dart';
 import '../../domain/content_link.dart';
+import '../../domain/course_address.dart';
+import '../../core/platform/external_links.dart';
 import '../../core/presentation/workspace_activity.dart';
 import '../../core/presentation/page_back_scope.dart';
 import '../../domain/app_failure.dart';
 import '../../domain/request_cancellation.dart';
 import '../../domain/user.dart';
 import '../../domain/comment_target.dart';
-import '../../domain/content_filter.dart';
-import '../../features/settings/application/settings_controller.dart';
 import 'app_network_image.dart';
 import 'app_notice.dart';
-import 'app_transitions.dart';
 import 'emoticon_picker_dialog.dart';
 import 'scroll_collapsing_header.dart';
 import 'measured_list_view.dart';
 import 'bili_icons.dart';
 import 'comment_rich_content.dart';
+import 'comment_badge.dart';
 import 'comment_text_styles.dart';
 import 'comment_actions.dart';
 import 'comment_more_menu.dart';
 import 'comment_mention_dialog.dart';
 import '../../features/comments/domain/comment_composer.dart';
 import '../../features/comments/application/comments_controller.dart';
+import '../../features/comments/application/comment_link_resolver.dart';
 import '../../features/comments/domain/comments_repository.dart';
-
-/// Reading positions for one comment target and account. Keep the main list
-/// and only the current reply thread when the panel leaves the widget tree.
-final class CommentsPanelStorage {
-  late var _main = PageStorageBucket();
-  var _replies = PageStorageBucket();
-  double _topOffset = 0;
-  ({String root, String? focus, CommentSort? sort})? _thread;
-
-  void _reset() {
-    _topOffset = 0;
-    _thread = null;
-    _main = PageStorageBucket();
-    _replies = PageStorageBucket();
-  }
-}
 
 class CommentsPanel extends ConsumerStatefulWidget {
   const CommentsPanel({
     super.key,
     required this.target,
-    this.storage,
     this.replyCount,
     this.onSeek,
     this.onLogin,
@@ -68,7 +50,6 @@ class CommentsPanel extends ConsumerStatefulWidget {
     this.onSent,
   });
   final CommentTarget target;
-  final CommentsPanelStorage? storage;
   final int? replyCount;
   final ValueChanged<Duration>? onSeek;
   final VoidCallback? onLogin;
@@ -87,7 +68,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
   final _text = TextEditingController();
   final _focus = FocusNode();
   final _composerFocus = FocusNode(skipTraversal: true);
-  FocusNode? _replyOrigin;
   final _emotePickerOpen = ValueNotifier(false);
   final _draftVersion = ValueNotifier(0);
   final _images = <CommentLocalImage>[];
@@ -95,23 +75,22 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
   bool _syncToDynamic = false, _pickingImages = false;
   int _draftGeneration = 0;
   final _topScroll = HeaderScrollController();
-  final _topHeights = MeasuredRowHeights();
-  late final _replyScroll = HeaderScrollController(
-    keepScrollOffset: widget.storage != null,
+  // Detail always opens at the top; do not retain a PageStorage entry per root.
+  final _replyScroll = HeaderScrollController(
+    keepScrollOffset: false,
     coordinateWithHeader: true,
   );
-  late final _storage = widget.storage ?? CommentsPanelStorage();
-  String? get _shownRoot => _storage._thread?.root;
-  String? _returningRoot;
+  var _replyStorage = PageStorageBucket();
+  double _topOffset = 0;
+  String? _shownRoot;
+  String? _shownFocus;
   bool _loadMoreScheduled = false;
   RequestCancellation? _linkCancellation;
   ContentLink? _consumedLink;
   @override
   void initState() {
     super.initState();
-    _topScroll.addListener(() => _storage._topOffset = _topScroll.offset);
-    // The main list is unmounted while a reply thread is open.
-    PaintingBinding.instance.systemFonts.addListener(_topHeights.clear);
+    _topScroll.addListener(() => _topOffset = _topScroll.offset);
   }
 
   @override
@@ -125,10 +104,10 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
       });
     }
     if (oldWidget.target != widget.target) {
-      _topHeights.clear();
       _linkCancellation?.cancel();
       _resetDraft();
-      _storage._reset();
+      _topOffset = 0;
+      _shownRoot = null;
       final target = widget.target;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && widget.target == target && _topScroll.hasClients) {
@@ -163,7 +142,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
     _composerFocus.dispose();
     _emotePickerOpen.dispose();
     _draftVersion.dispose();
-    PaintingBinding.instance.systemFonts.removeListener(_topHeights.clear);
     _topScroll.dispose();
     _replyScroll.dispose();
     super.dispose();
@@ -185,25 +163,56 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
     final target = widget.target;
     final controller = ref.read(_provider.notifier);
     final state = ref.read(_provider);
+    bool isCurrent() =>
+        mounted &&
+        !cancellation.isCancelled &&
+        widget.target == target &&
+        WorkspaceActivity.isActive(context) &&
+        (ModalRoute.of(context)?.isCurrent ?? true) &&
+        controller.isCurrentAccount(state.accountScope, state.sessionEpoch);
+    var opened = false;
     try {
-      await context.openBilibiliLink(
-        uri,
-        cancellation: cancellation,
-        dismissPopup: true,
-        isCurrent: () =>
-            widget.target == target &&
-            controller.isCurrentAccount(state.accountScope, state.sessionEpoch),
-        failureMessage: '无法打开浏览器，请稍后重试',
-      );
+      final course = CourseAddress.parse(uri);
+      if (course != null && isCurrent()) {
+        final router = GoRouter.maybeOf(context);
+        if (router != null) {
+          if (ModalRoute.of(context) is PopupRoute) Navigator.of(context).pop();
+          router.go(course.location);
+          return;
+        }
+      }
+      final navigate = ref.read(commentVideoNavigatorProvider);
+      if (navigate != null) {
+        final video = await ref
+            .read(commentLinkResolverProvider)
+            .resolve(uri, cancellation);
+        if (!mounted || !isCurrent()) return;
+        if (video != null) {
+          if (ModalRoute.of(context) is PopupRoute) Navigator.of(context).pop();
+          navigate(video);
+          return;
+        }
+      }
+      if (!isCurrent()) return;
+      opened = await ref.read(webLinkOpenerProvider)(uri);
+    } on AppFailure catch (error) {
+      if (mounted && isCurrent() && error.kind != AppFailureKind.cancelled) {
+        showAppNotice(context, error.message);
+      }
+      return;
+    } on PlatformException {
+      opened = false;
     } finally {
       if (identical(_linkCancellation, cancellation)) _linkCancellation = null;
+    }
+    if (mounted && isCurrent() && !opened) {
+      showAppNotice(context, '无法打开浏览器，请稍后重试');
     }
   }
 
   void _handleOpenLink(Uri uri) => unawaited(_openLink(uri));
 
   void _resetDraft() {
-    _replyOrigin = null;
     ++_draftGeneration;
     _text.clear();
     _images.clear();
@@ -301,28 +310,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
     _focus.requestFocus();
   }
 
-  void _focusReply() {
-    if (TelevisionScope.active(context)) {
-      _replyOrigin = FocusManager.instance.primaryFocus;
-    }
-    _focus.requestFocus();
-  }
-
-  void _restoreReplyOrigin() {
-    final origin = _replyOrigin;
-    _replyOrigin = null;
-    if (origin != null &&
-        origin.context?.mounted == true &&
-        origin.canRequestFocus) {
-      origin.requestFocus();
-    }
-  }
-
-  void _cancelReply() {
-    ref.read(_provider.notifier).cancelTarget();
-    _restoreReplyOrigin();
-  }
-
   Future<void> _send() async {
     final state = ref.read(_provider);
     if (widget.composerOnly && state.replyTarget == null) return;
@@ -334,35 +321,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
     final root = state.openRoot?.id;
     final version = _draftVersion.value;
     final generation = _draftGeneration;
-    if (TelevisionScope.active(context)) {
-      final recipient = state.replyTarget?.author;
-      final summary = [
-        if (recipient != null) '回复 @$recipient' else '将公开发布这条评论。',
-        if (_images.isNotEmpty) '将上传 ${_images.length} 张图片。',
-        if (_syncToDynamic) '同时分享到动态。',
-      ];
-      if (!await confirmTelevisionSend(
-            context,
-            title: recipient == null ? '发送评论？' : '发送回复？',
-            summary: summary.join('\n'),
-          ) ||
-          !mounted ||
-          target != widget.target ||
-          generation != _draftGeneration ||
-          version != _draftVersion.value ||
-          text != _text.text) {
-        return;
-      }
-      final current = ref.read(_provider);
-      if (current.busy ||
-          current.openRoot?.id != root ||
-          current.replyTarget?.id != state.replyTarget?.id ||
-          !ref
-              .read(_provider.notifier)
-              .isCurrentAccount(state.accountScope, state.sessionEpoch)) {
-        return;
-      }
-    }
     final ok = await ref
         .read(_provider.notifier)
         .send(
@@ -379,7 +337,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
         text == _text.text) {
       final current = ref.read(_provider);
       if (current.openRoot?.id == root && current.replyTarget == null) {
-        _restoreReplyOrigin();
         _resetDraft();
       }
       widget.onSent?.call();
@@ -437,10 +394,10 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
     ref.listen(
       _provider.select((value) => (value.accountScope, value.sessionEpoch)),
       (_, _) {
-        _topHeights.clear();
         _linkCancellation?.cancel();
         _resetDraft();
-        _storage._reset();
+        _topOffset = 0;
+        _shownRoot = null;
       },
     );
     if (widget.composerOnly) {
@@ -464,42 +421,17 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
         ],
       );
     }
-    // A message jump or a change of rules can target a hidden thread.
-    if (rootId != null) {
-      final filter = ref.watch(savedCommentFilterProvider);
-      if (filter.enabled &&
-          ref.watch(
-            _provider.select((s) => s.openRoot?.blockedBy(filter) == true),
-          )) {
-        return PageBackHandler(
-          enabled: true,
-          onBack: _closeDetail,
-          child: Center(
-            child: TextButton(
-              onPressed: _closeDetail,
-              child: const Text('该评论已被过滤，返回评论区'),
-            ),
-          ),
-        );
-      }
-    }
     final focusId = ref.watch(
       _provider.select((state) => state.focusedCommentId),
     );
-    final replySort = ref.watch(_provider.select((state) => state.replySort));
-    final thread = rootId == null
-        ? null
-        : (root: rootId, focus: focusId, sort: replySort);
-    if (_storage._thread != thread) {
-      _returningRoot = rootId == null ? _shownRoot : null;
-      _storage._thread = thread;
-      _storage._replies = PageStorageBucket();
-      final offset = rootId == null ? _storage._topOffset : 0.0;
+    if (_shownRoot != rootId || _shownFocus != focusId) {
+      _shownRoot = rootId;
+      _shownFocus = focusId;
+      _replyStorage = PageStorageBucket();
+      final offset = rootId == null ? _topOffset : 0.0;
       final scroll = rootId == null ? _topScroll : _replyScroll;
       final target = widget.target;
       WidgetsBinding.instance.addPostFrameCallback((_) {
-        // Only flash a row laid out on return, never when recycled later.
-        if (mounted && _shownRoot == rootId) _returningRoot = null;
         if (mounted &&
             widget.target == target &&
             _shownRoot == rootId &&
@@ -514,16 +446,9 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
         }
       });
     }
-    final replying =
-        TelevisionScope.active(context) &&
-        ref.watch(_provider.select((state) => state.replyTarget != null));
     return PageBackHandler(
-      enabled: rootId != null || replying,
-      onBack: () {
-        if (!replying) return _closeDetail();
-        if (!ref.read(_provider).busy) _cancelReply();
-        return true;
-      },
+      enabled: rootId != null,
+      onBack: _closeDetail,
       child: CustomMultiChildLayout(
         delegate: _CommentsLayoutDelegate(),
         children: [
@@ -535,28 +460,12 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
                 maxHeight: double.infinity,
                 fit: OverflowBoxFit.deferToChild,
                 alignment: Alignment.topCenter,
-                child: ContentTransition(
-                  identity: rootId,
-                  motion: ContentMotion.label,
-                  child: _header(),
-                ),
+                child: _header(),
               ),
             ),
           ),
-          LayoutId(
-            id: _CommentsSlot.list,
-            child: ContentTransition(
-              identity: rootId,
-              motion: rootId == null
-                  ? ContentMotion.back
-                  : ContentMotion.forward,
-              child: _list(),
-            ),
-          ),
-          LayoutId(
-            id: _CommentsSlot.composer,
-            child: SafeArea(top: false, child: _composer()),
-          ),
+          LayoutId(id: _CommentsSlot.list, child: _list()),
+          LayoutId(id: _CommentsSlot.composer, child: _composer()),
         ],
       ),
     );
@@ -567,7 +476,7 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
       ref.watch(
         _provider.select(
           (state) => (
-            state.activeSort,
+            state.sort,
             state.totalCount,
             state.busy,
             state.message,
@@ -580,37 +489,16 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
       final theme = Theme.of(context);
       final styles = CommentTextStyles(theme);
       final root = state.openRoot;
-      Future<void> selectSort(CommentSort sort) {
-        if (root == null) return controller.load(sort: sort);
-        if (sort == CommentSort.hot) return controller.sortReplies(sort);
-        return controller.toggleReplyTimeSort();
-      }
-
-      Widget sortButton(CommentSort sort, String label) => Semantics(
-        selected: state.activeSort == sort,
-        child: TextButton(
-          onPressed: state.busy ? null : () => selectSort(sort),
-          child: Text(
-            label,
-            style: styles.sort.copyWith(
-              color: state.activeSort == sort
-                  ? styles.sort.color
-                  : styles.metadata.color,
-            ),
+      Widget sortButton(CommentSort sort, String label) => TextButton(
+        onPressed: state.busy ? null : () => controller.load(sort: sort),
+        child: Text(
+          label,
+          style: styles.sort.copyWith(
+            color: state.sort == sort
+                ? styles.sort.color
+                : styles.metadata.color,
           ),
         ),
-      );
-      final sortButtons = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Flexible(child: sortButton(CommentSort.hot, '最热')),
-          Text('|', style: theme.textTheme.bodySmall),
-          Flexible(
-            child: root == null || state.replySort == CommentSort.latest
-                ? sortButton(CommentSort.latest, '最新')
-                : sortButton(CommentSort.earliest, '最早'),
-          ),
-        ],
       );
 
       return Column(
@@ -623,7 +511,14 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
                 alignment: MainAxisAlignment.spaceBetween,
                 overflowAlignment: OverflowBarAlignment.end,
                 children: [
-                  sortButtons,
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Flexible(child: sortButton(CommentSort.hot, '最热')),
+                      Text('|', style: theme.textTheme.bodySmall),
+                      Flexible(child: sortButton(CommentSort.latest, '最新')),
+                    ],
+                  ),
                   Row(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -650,28 +545,15 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
             Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(right: 8),
-                  child: OverflowBar(
-                    alignment: MainAxisAlignment.spaceBetween,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          IconButton(
-                            tooltip: '返回评论',
-                            onPressed: _closeDetail,
-                            icon: const Icon(Icons.arrow_back),
-                          ),
-                          Flexible(
-                            child: Text('评论详情', style: styles.detailTitle),
-                          ),
-                        ],
-                      ),
-                      sortButtons,
-                    ],
-                  ),
+                Row(
+                  children: [
+                    IconButton(
+                      tooltip: '返回评论',
+                      onPressed: _closeDetail,
+                      icon: const Icon(Icons.arrow_back),
+                    ),
+                    Expanded(child: Text('评论详情', style: styles.detailTitle)),
+                  ],
                 ),
                 const Divider(height: 1),
               ],
@@ -699,7 +581,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
         builder: (context, _) => _composerContent(
           expanded:
               widget.composerOnly ||
-              TelevisionScope.active(context) ||
               _composerFocus.hasFocus ||
               _emotePickerOpen.value,
           duration: shouldReduceMotion(context)
@@ -732,7 +613,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
       final controller = ref.read(_provider.notifier);
       final theme = Theme.of(context);
       final root = state.openRoot;
-      final target = widget.target;
       final styles = CommentTextStyles(theme);
       final iconStyle = IconButton.styleFrom(
         minimumSize: const Size.square(32),
@@ -776,7 +656,9 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
                           IconButton(
                             tooltip: '取消回复',
                             style: iconStyle,
-                            onPressed: state.busy ? null : _cancelReply,
+                            onPressed: state.busy
+                                ? null
+                                : controller.cancelTarget,
                             icon: const Icon(Icons.close, size: 16),
                           ),
                       ],
@@ -785,73 +667,41 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
                     duration: duration,
                     curve: Curves.easeOutCubic,
                     alignment: Alignment.topCenter,
-                    child: TelevisionScope.active(context)
-                        ? state.signedIn
-                              ? TelevisionTextField(
-                                  controller: _text,
-                                  focusNode: _focus,
-                                  autofocus: widget.composerOnly,
-                                  label:
-                                      root == null && state.replyTarget == null
-                                      ? '发一条友善的评论'
-                                      : '发一条友善的回复',
-                                  maxLength: 1000,
-                                  multiline: true,
-                                  enabled: !state.busy && !_pickingImages,
-                                  stillCurrent: () {
-                                    if (!mounted || widget.target != target) {
-                                      return false;
-                                    }
-                                    final current = ref.read(_provider);
-                                    return current.openRoot?.id == root?.id &&
-                                        current.replyTarget?.id ==
-                                            state.replyTarget?.id &&
-                                        controller.isCurrentAccount(
-                                          state.accountScope,
-                                          state.sessionEpoch,
-                                        );
-                                  },
-                                )
-                              : OutlinedButton(
-                                  focusNode: _focus,
-                                  onPressed: _login,
-                                  child: const Text('登录后参与评论'),
-                                )
-                        : TextField(
-                            controller: _text,
-                            focusNode: _focus,
-                            // Keep native Enter behavior stable while collapsed.
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.newline,
-                            style: styles.input,
-                            readOnly: !state.signedIn,
-                            onTap: state.signedIn ? null : _login,
-                            onTapOutside: (_) => _composerFocus.unfocus(),
-                            minLines: 1,
-                            maxLines: expanded ? 4 : 1,
-                            maxLength: 1000,
-                            decoration: InputDecoration(
-                              hintStyle: state.signedIn
-                                  ? styles.inputHint
-                                  : styles.disabledInput,
-                              hintText: state.signedIn
-                                  ? root == null
-                                        ? '发一条友善的评论'
-                                        : '发一条友善的回复'
-                                  : '登录后参与评论',
-                              counterText: '',
-                              isDense: true,
-                              filled: true,
-                              contentPadding: const EdgeInsets.symmetric(
-                                horizontal: 10,
-                                vertical: 6,
-                              ),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(6),
-                                borderSide: BorderSide.none,
-                              ),
-                            ),
-                          ),
+                    child: TextField(
+                      controller: _text,
+                      focusNode: _focus,
+                      // Keep native Enter behavior stable while collapsed.
+                      keyboardType: TextInputType.multiline,
+                      textInputAction: TextInputAction.newline,
+                      style: styles.input,
+                      readOnly: !state.signedIn,
+                      onTap: state.signedIn ? null : _login,
+                      onTapOutside: (_) => _composerFocus.unfocus(),
+                      minLines: 1,
+                      maxLines: expanded ? 4 : 1,
+                      maxLength: 1000,
+                      decoration: InputDecoration(
+                        hintStyle: state.signedIn
+                            ? styles.inputHint
+                            : styles.disabledInput,
+                        hintText: state.signedIn
+                            ? root == null
+                                  ? '发一条友善的评论'
+                                  : '发一条友善的回复'
+                            : '登录后参与评论',
+                        counterText: '',
+                        isDense: true,
+                        filled: true,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: 10,
+                          vertical: 6,
+                        ),
+                        border: OutlineInputBorder(
+                          borderRadius: BorderRadius.circular(6),
+                          borderSide: BorderSide.none,
+                        ),
+                      ),
+                    ),
                   ),
                   if (_images.isNotEmpty) ...[
                     const SizedBox(height: 8),
@@ -1089,47 +939,30 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
     required bool preview,
     bool root = false,
     bool layoutOnly = false,
-    ContentFilter filter = const ContentFilter.disabled(),
-  }) {
-    final tile = _CommentTile(
+  }) => DecoratedBox(
+    key: ValueKey((root ? 'comment-root' : 'comment', comment.id)),
+    decoration: BoxDecoration(
+      color:
+          ref.watch(_provider.select((state) => state.focusedCommentId)) ==
+              comment.id
+          ? Theme.of(context).colorScheme.primaryContainer
+                .withValues(alpha: 0.4)
+          : null,
+      borderRadius: BorderRadius.circular(8),
+    ),
+    child: _CommentTile(
       provider: _provider,
       comment: comment,
-      filter: filter,
       preview: preview,
       layoutOnly: layoutOnly,
       onOpenUser: widget.onOpenUser,
       onOpenLink: _handleOpenLink,
       onSeek: widget.onSeek,
       onLogin: _login,
-      onReplyFocus: _focusReply,
+      onReplyFocus: _focus.requestFocus,
       onMore: _more,
-    );
-    final returning = preview && !layoutOnly && _returningRoot == comment.id;
-    return DecoratedBox(
-      key: ValueKey((root ? 'comment-root' : 'comment', comment.id)),
-      decoration: BoxDecoration(
-        color:
-            ref.watch(_provider.select((state) => state.focusedCommentId)) ==
-                comment.id
-            ? Theme.of(context).colorScheme.primaryContainer
-                  .withValues(alpha: 0.4)
-            : null,
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: returning && AppTransitionScope.enabledOf(context)
-          ? TweenAnimationBuilder<double>(
-              duration: const Duration(milliseconds: 270),
-              tween: Tween(begin: .35, end: 0),
-              child: tile,
-              builder: (context, alpha, child) => ColoredBox(
-                color: Theme.of(context).colorScheme.primaryContainer
-                    .withValues(alpha: alpha),
-                child: child,
-              ),
-            )
-          : tile,
-    );
-  }
+    ),
+  );
 
   static const _loadMoreExtent = 240.0;
 
@@ -1178,7 +1011,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
         return;
       }
       final controller = ref.read(_provider.notifier);
-      if (controller.autoPagingPaused) return;
       unawaited(replies ? controller.loadReplies() : controller.load());
     }, debugLabel: 'CommentsPanel.loadMore');
     // Metrics can arrive after layout. Request one check, without polling.
@@ -1192,7 +1024,7 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
           (state) => (
             state.openRoot == null ? state.items : state.replyItems,
             state.openRoot,
-            state.activeSort,
+            state.openRoot == null ? state.sort : null,
             state.openRoot == null ? state.loading : state.replyLoading,
             state.openRoot == null ? state.hasMore : state.replyHasMore,
             state.openRoot == null ? state.loadFailed : state.replyLoadFailed,
@@ -1211,21 +1043,16 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
       _topScroll.configure(context, active: active && root == null);
       _replyScroll.configure(context, active: active && root != null);
       _scheduleLoadMore(context);
-      final filter = ref.watch(savedCommentFilterProvider);
-      final rows = root == null ? state.items : state.replyItems;
-      final visible = filter.enabled
-          ? rows
-                .where((entry) => !entry.blockedBy(filter))
-                .toList(growable: false)
-          : rows;
       final focused = root == null || root.id == state.focusedCommentId
           ? null
-          : visible
+          : state.replyItems
                 .where((entry) => entry.id == state.focusedCommentId)
                 .firstOrNull;
-      final comments = focused == null
-          ? visible
-          : visible.where((entry) => entry.id != focused.id).toList();
+      final comments = root == null
+          ? state.items
+          : focused == null
+          ? state.replyItems
+          : state.replyItems.where((entry) => entry.id != focused.id).toList();
       final loading = root == null ? state.loading : state.replyLoading;
       final more = root == null ? state.hasMore : state.replyHasMore;
       // Put the addressed reply first, so even a long root cannot hide it.
@@ -1261,8 +1088,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
                 Text(
                   state.message != null
                       ? '暂时无法加载评论'
-                      : rows.isNotEmpty && visible.isEmpty
-                      ? '已过滤当前列表中的全部评论'
                       : (root?.replyCount ?? state.totalCount ?? 0) > 0 ||
                             (root == null && (widget.replyCount ?? 0) > 0)
                       ? '当前会话未返回可展示的评论'
@@ -1314,7 +1139,6 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
           return _entry(
             comments[commentIndex],
             preview: root == null,
-            filter: filter,
             layoutOnly: layoutOnly,
           );
         }
@@ -1322,37 +1146,24 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
       }
 
       final list = MeasuredListView(
-        key: ValueKey((widget.target, root?.id, state.activeSort)),
-        heights: root == null ? _topHeights : null,
+        key: ValueKey((widget.target, root?.id, state.sort)),
         controller: root == null ? _topScroll : _replyScroll,
         storageKey: PageStorageKey(
           'comments:${widget.target.type.name}:${widget.target.oid}:${root?.id ?? state.sort.name}',
         ),
-        // The first comment already has 12px above its author header.
-        padding: EdgeInsets.fromLTRB(
-          16,
-          root == null && comments.isNotEmpty ? 0 : 8,
-          16,
-          12,
-        ),
+        padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
         identities: [
           if (root != null) ...[
             if (focused != null) ...[(focused, false), ('original',)],
             (root, false),
             ('replies', root.replyCount),
           ],
-          for (final comment in comments)
-            (
-              comment,
-              root == null,
-              root == null && comment.replies.isNotEmpty ? filter : null,
-            ),
+          for (final comment in comments) (comment, root == null),
           (
             'footer',
             loading,
             more,
             comments.length,
-            rows.isNotEmpty && visible.isEmpty,
             state.message,
             state.totalCount,
             root?.replyCount,
@@ -1377,9 +1188,8 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
           ),
         ),
       );
-      // Ordinary panels use the route's storage for the main list. Replies
-      // always have a separate bucket, discarded when leaving that thread.
-      final bucket = root == null ? widget.storage?._main : _storage._replies;
+      // NestedScrollView creates positions with persistence enabled itself.
+      // Bound reply storage to this one detail visit despite that default.
       return NotificationListener<ScrollMetricsNotification>(
         onNotification: (notification) {
           if (notification.depth == 0 &&
@@ -1402,9 +1212,9 @@ class _CommentsPanelState extends ConsumerState<CommentsPanel> {
             }
             return false;
           },
-          child: bucket == null
+          child: root == null
               ? list
-              : PageStorage(bucket: bucket, child: list),
+              : PageStorage(bucket: _replyStorage, child: list),
         ),
       );
     },
@@ -1499,7 +1309,6 @@ class _CommentTile extends ConsumerStatefulWidget {
   const _CommentTile({
     required this.provider,
     required this.comment,
-    required this.filter,
     required this.onLogin,
     required this.onReplyFocus,
     required this.onMore,
@@ -1511,7 +1320,6 @@ class _CommentTile extends ConsumerStatefulWidget {
   });
   final NotifierProvider<CommentsController, CommentsState> provider;
   final CommentEntry comment;
-  final ContentFilter filter;
   final ValueChanged<UserId>? onOpenUser;
   final ValueChanged<Uri> onOpenLink;
   final ValueChanged<Duration>? onSeek;
@@ -1533,7 +1341,6 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
     if (oldWidget.provider != widget.provider ||
         !identical(oldWidget.comment, widget.comment) ||
         oldWidget.preview != widget.preview ||
-        oldWidget.filter != widget.filter ||
         oldWidget.layoutOnly != widget.layoutOnly ||
         oldWidget.onOpenUser != widget.onOpenUser ||
         oldWidget.onOpenLink != widget.onOpenLink ||
@@ -1550,7 +1357,11 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
 
   bool _busy(WidgetRef ref) => ref.watch(
     widget.provider.select(
-      (state) => state.busy || state.loading || state.replyLoading,
+      (state) =>
+          state.busy ||
+          state.loading ||
+          state.replyLoading ||
+          state.uncertain.contains('like:${widget.comment.id}'),
     ),
   );
 
@@ -1586,8 +1397,6 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
   // while pagination can reuse the rich text, images and author header.
   Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context), c = widget.comment;
-    final hasReplyPreview =
-        widget.preview && (c.replyCount > 0 || c.replies.isNotEmpty);
     final onOpenUser = widget.onOpenUser;
     final onOpenLink = widget.onOpenLink;
     final onSeek = widget.onSeek;
@@ -1626,7 +1435,6 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
                   CommentActions(
                     comment: c,
                     busy: true,
-                    hasReplyPreview: hasReplyPreview,
                     onLike: _like,
                     onReply: _reply,
                     onMore: null,
@@ -1638,14 +1446,14 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
                       return CommentActions(
                         comment: c,
                         busy: busy,
-                        hasReplyPreview: hasReplyPreview,
                         onLike: _like,
                         onReply: _reply,
                         onMore: (anchor) => widget.onMore(anchor, c),
                       );
                     },
                   ),
-                if (hasReplyPreview)
+                if (widget.preview &&
+                    (c.replyCount > 0 || c.replies.isNotEmpty))
                   _preview(
                     builder: (context, ref, child) => InkWell(
                       onTap: _busy(ref) ? null : _open,
@@ -1664,20 +1472,82 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           ...c.replies
-                              .where((reply) => !reply.blockedBy(widget.filter))
                               .take(2)
                               .map(
                                 (r) => Padding(
                                   padding: const EdgeInsets.only(bottom: 4),
                                   child: Row(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
+                                    crossAxisAlignment: CrossAxisAlignment.end,
                                     children: [
                                       Expanded(
                                         child: Column(
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
+                                            Wrap(
+                                              spacing: 5,
+                                              runSpacing: 3,
+                                              crossAxisAlignment:
+                                                  WrapCrossAlignment.center,
+                                              children: [
+                                                InkWell(
+                                                  onTap:
+                                                      r.authorId?.isValid ==
+                                                              true &&
+                                                          onOpenUser != null
+                                                      ? () => onOpenUser(
+                                                          r.authorId!,
+                                                        )
+                                                      : null,
+                                                  child: Text(
+                                                    r.isUpAuthor
+                                                        ? r.author
+                                                        : '${r.author}：',
+                                                    style: styles.previewAuthor
+                                                        .copyWith(
+                                                          color:
+                                                              r.nicknameColor !=
+                                                                  null
+                                                              ? Color(
+                                                                  0xFF000000 |
+                                                                      r.nicknameColor!,
+                                                                )
+                                                              : null,
+                                                        ),
+                                                  ),
+                                                ),
+                                                if (r.isUpAuthor)
+                                                  Row(
+                                                    mainAxisSize:
+                                                        MainAxisSize.min,
+                                                    children: [
+                                                      const CommentBadge(
+                                                        label: 'UP',
+                                                      ),
+                                                      Text(
+                                                        '：',
+                                                        style: styles
+                                                            .previewAuthor
+                                                            .copyWith(
+                                                              color:
+                                                                  r.nicknameColor !=
+                                                                      null
+                                                                  ? Color(
+                                                                      0xFF000000 |
+                                                                          r.nicknameColor!,
+                                                                    )
+                                                                  : null,
+                                                            ),
+                                                      ),
+                                                    ],
+                                                  ),
+                                                if (r.isPinned)
+                                                  const CommentBadge(
+                                                    label: '置顶',
+                                                    outlined: true,
+                                                  ),
+                                              ],
+                                            ),
                                             CommentRichContent(
                                               comment: r,
                                               onOpenUser: onOpenUser,
@@ -1696,7 +1566,6 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
                                         ),
                                       ),
                                       CommentMoreButton(
-                                        compact: true,
                                         onMore: widget.layoutOnly
                                             ? null
                                             : (anchor) =>
@@ -1716,7 +1585,7 @@ class _CommentTileState extends ConsumerState<_CommentTile> {
                       ),
                     ),
                   ),
-                SizedBox(height: widget.preview ? 14 : 4),
+                const SizedBox(height: 14),
                 Divider(
                   height: 1,
                   color: theme.dividerColor.withValues(alpha: .35),

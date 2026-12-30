@@ -1,34 +1,23 @@
-import '../features/settings/domain/app_settings.dart';
-
 /// An in-memory browsing workspace. Routes remain shareable without tab IDs.
 final class WorkspaceTab {
   const WorkspaceTab({
     required this.id,
     required this.location,
     this.pinned = false,
-    this.playbackTitle,
-    this.mediaTitle,
+    this.videoTitle,
   });
 
   final String id;
   final Uri location;
   final bool pinned;
-  final String? playbackTitle;
-
-  /// The selected part, episode or feed item can change within one tab.
-  final String? mediaTitle;
+  final String? videoTitle;
 
   bool get isVideo => location.path.startsWith('/video/');
   bool get isPgc => location.path.startsWith('/pgc/');
   bool get isCourse => location.path.startsWith('/course/');
   bool get isLive => location.path.startsWith('/live/');
   bool get isOffline => location.path.startsWith('/offline/');
-  bool get isStory =>
-      location.pathSegments.length == 2 &&
-      location.pathSegments.first == 'story';
-  bool get isFeatured => location.path == '/featured';
-  bool get isPlayback =>
-      isStory || isVideo || isPgc || isCourse || isLive || isOffline;
+  bool get isPlayback => isVideo || isPgc || isCourse || isLive || isOffline;
   bool get isProfile =>
       location.pathSegments.length == 2 &&
       location.pathSegments.first == 'user';
@@ -48,15 +37,9 @@ final class WorkspaceTab {
   bool get isDownloads => location.path == '/downloads';
   bool get isSettings => location.path == '/settings';
   bool get isRoot =>
-      isBrowse ||
-      isFeatured ||
-      isAccount ||
-      isMessages ||
-      isDownloads ||
-      isSettings;
+      isBrowse || isAccount || isMessages || isDownloads || isSettings;
 
   String get title {
-    if (isFeatured || isStory) return '精选';
     if (isBrowse) return pinned ? '首页' : '浏览';
     if (location.path == '/search') {
       final query = location.queryParameters['q'] ?? '';
@@ -68,10 +51,10 @@ final class WorkspaceTab {
     if (location.path == '/downloads') return '下载';
     if (location.path == '/me') return '我的';
     if (isOffline) return '离线播放';
-    if (isVideo) return playbackTitle ?? location.pathSegments.last;
+    if (isVideo) return videoTitle ?? location.pathSegments.last;
     if (isCourse) return '课程 · ${location.pathSegments.last}';
-    if (isPgc) return playbackTitle ?? '影视 · ${location.pathSegments.last}';
-    if (isLive) return playbackTitle ?? '直播 · ${location.pathSegments.last}';
+    if (isPgc) return '影视 · ${location.pathSegments.last}';
+    if (isLive) return '直播 · ${location.pathSegments.last}';
     if (isProfile) return '用户主页 · ${location.pathSegments.last}';
     if (isTopic) return '话题 · ${location.pathSegments.last}';
     if (isArticle) return '专栏 · ${location.pathSegments.last}';
@@ -85,14 +68,11 @@ final class WorkspaceTab {
   );
 }
 
-typedef _PlaybackVisit = ({Uri location, String? browseOrigin, int depth});
+typedef _PlaybackVisit = ({Uri location, String? browseOrigin});
 
 final class WorkspaceTabs {
-  // Single/dual mode bounds mounted pages, independently of route history.
-  // In multi-tab mode this is the budget for non-playback pages including home.
   static const maximumTabs = 16;
   static const maximumHistory = 64;
-  int playbackTabLimit = AppSettings.defaultPlaybackTabLimit;
   final List<WorkspaceTab> _tabs = [
     WorkspaceTab(
       id: 'home',
@@ -100,13 +80,9 @@ final class WorkspaceTabs {
       pinned: true,
     ),
   ];
-  // Only a manual move separates the strip from the original retention order.
-  // URL reuse and cache eviction must continue to pick the same page.
-  List<String>? _retentionOrder;
   String _activeId = 'home';
   int _nextId = 1;
-  // Keep only immutable route metadata when evicting a mounted browsing page.
-  final List<WorkspaceTab> _backHistory = [];
+  final List<String> _backHistory = [];
   final Set<String> _unopenedTabs = {};
   bool _dualMode = false;
   bool _singleMode = false;
@@ -116,13 +92,8 @@ final class WorkspaceTabs {
   final List<_PlaybackVisit> _playbackHistory = [];
   final List<_PlaybackVisit> _playbackForward = [];
   List<String>? _playbackTraversal;
-  ({String id, Uri location, List<WorkspaceTab> history})? _playbackEntry;
-  ({
-    String tabId,
-    String browseId,
-    Uri rootLocation,
-    List<WorkspaceTab> history,
-  })?
+  ({String id, Uri location, List<String> history})? _playbackEntry;
+  ({String tabId, String browseId, Uri rootLocation, List<String> history})?
   _messagesReturnPoint;
 
   bool get canReturnFromMessages =>
@@ -143,8 +114,8 @@ final class WorkspaceTabs {
       ..clear()
       ..addAll(
         originExists
-            ? point.history.where((visit) => _resolveVisit(visit) != null)
-            : const <WorkspaceTab>[],
+            ? point.history.where((id) => _tabs.any((tab) => tab.id == id))
+            : const <String>[],
       );
     _trimHistory();
     return true;
@@ -171,18 +142,7 @@ final class WorkspaceTabs {
 
   /// Single-page Back consumes visits and releases pages no longer in history.
   /// Mode changes alone retain every page and its playback owner.
-  void setSingleMode(bool enabled) {
-    _singleMode = enabled;
-    if (enabled) _playbackId ??= latestPlayback?.id;
-  }
-
-  bool get _sharedPlayer => _singleMode || _dualMode;
-
-  bool atCapacity({required bool playback}) =>
-      !_sharedPlayer &&
-      (!playback || playbackTabLimit != 0) &&
-      _tabs.where((tab) => tab.isPlayback == playback).length >=
-          (playback ? playbackTabLimit : maximumTabs);
+  void setSingleMode(bool enabled) => _singleMode = enabled;
 
   List<WorkspaceTab> get visibleTabs => !_dualMode
       ? tabs
@@ -208,9 +168,6 @@ final class WorkspaceTabs {
 
   List<Uri> get playbackHistory =>
       List.unmodifiable(_playbackHistory.map((visit) => visit.location));
-  Iterable<Uri> get recentPlaybackLocations =>
-      _playbackHistory.reversed.map((visit) => visit.location);
-  bool get hasPlaybackHistory => _playbackHistory.isNotEmpty;
   bool get canGoBackBrowsing => _browseId != 'home';
 
   /// Selecting a primary destination leaves the temporary browsing stack.
@@ -221,31 +178,26 @@ final class WorkspaceTabs {
         .toList();
     if (temporary.isEmpty) return false;
     _browseId = 'home';
-    _backHistory.removeWhere((visit) => !visit.pinned && !visit.isPlayback);
     for (final tab in temporary) {
       close(tab.id);
     }
     return true;
   }
 
-  WorkspaceTab? _resolveVisit(WorkspaceTab visit) =>
-      _tabs.where((tab) => tab.id == visit.id).firstOrNull ??
-      (_sharedPlayer && !visit.isPlayback ? visit : null);
-
   WorkspaceTab? _previousVisit({
     required bool includePlayback,
     required String leaving,
   }) {
-    for (final visit in _backHistory.reversed) {
-      if (visit.id == leaving) continue;
-      final tab = _resolveVisit(visit);
+    for (final id in _backHistory.reversed) {
+      if (id == leaving) continue;
+      final tab = _tabs.where((tab) => tab.id == id).firstOrNull;
       if (tab != null && (includePlayback || !tab.isPlayback)) return tab;
     }
     return null;
   }
 
   void _consumeBackThrough(String id) {
-    final index = _backHistory.lastIndexWhere((visit) => visit.id == id);
+    final index = _backHistory.lastIndexOf(id);
     _backHistory.removeRange(index < 0 ? 0 : index, _backHistory.length);
   }
 
@@ -258,40 +210,26 @@ final class WorkspaceTabs {
         _previousVisit(includePlayback: includePlayback, leaving: leaving) ??
         _tabs.first;
     _consumeBackThrough(destination.id);
-    _restoreVisit(destination);
-    final browse = destination.isPlayback
-        ? _previousVisit(includePlayback: false, leaving: leaving) ??
-              _tabs.first
-        : destination;
-    _browseId = browse.id;
+    _activeId = destination.id;
+    _browseId = destination.isPlayback
+        ? (_previousVisit(includePlayback: false, leaving: leaving)?.id ??
+              'home')
+        : destination.id;
     close(leaving);
-    if (destination.isPlayback) _mountVisit(browse);
     _trimHistory();
     return true;
   }
 
   WorkspaceTab? get _playbackBrowseOrigin {
     final id = _playbackHistory.lastOrNull?.browseOrigin;
-    if (id == null || _backHistory.lastOrNull?.id != id) return null;
-    return _resolveVisit(_backHistory.last);
+    if (id == null || _backHistory.lastOrNull != id) return null;
+    return _tabs.where((tab) => tab.id == id).firstOrNull;
   }
 
   void clearPlaybackHistory() {
     _playbackHistory.clear();
     _playbackForward.clear();
     _playbackTraversal = null;
-  }
-
-  void clearMediaTitles() {
-    for (var index = 0; index < _tabs.length; index++) {
-      final tab = _tabs[index];
-      if (tab.playbackTitle == null && tab.mediaTitle == null) continue;
-      _tabs[index] = WorkspaceTab(
-        id: tab.id,
-        location: tab.location,
-        pinned: tab.pinned,
-      );
-    }
   }
 
   bool movePlaybackHistory(String id, {required bool backwards}) {
@@ -322,12 +260,19 @@ final class WorkspaceTabs {
       return false;
     }
     final visit = from.removeLast();
-    to.add((
+    _appendPlaybackLocation(to, (
       location: tab.location,
       browseOrigin: visit.browseOrigin,
-      depth: visit.depth,
     ));
     return true;
+  }
+
+  void _appendPlaybackLocation(
+    List<_PlaybackVisit> history,
+    _PlaybackVisit visit,
+  ) {
+    history.add(visit);
+    if (history.length > maximumTabs) history.removeAt(0);
   }
 
   /// Leave all media visits in single mode; other modes retain playback.
@@ -340,10 +285,12 @@ final class WorkspaceTabs {
       acceptRoute(Uri(path: '/'));
       return;
     }
-    final visits = [..._backHistory, active];
-    final firstMedia = visits.indexWhere((tab) => tab.isPlayback);
+    final visits = [..._backHistory, _activeId];
+    final firstMedia = visits.indexWhere(
+      (id) => _tabs.any((tab) => tab.id == id && tab.isPlayback),
+    );
     final retained = firstMedia < 0
-        ? <WorkspaceTab>[]
+        ? <String>[]
         : visits.take(firstMedia).toList();
     final entry = _playbackEntry;
     if (entry != null && _tabs.any((tab) => tab.id == entry.id)) {
@@ -351,9 +298,9 @@ final class WorkspaceTabs {
       updateLocation(entry.id, entry.location);
       retained
         ..clear()
-        ..addAll(entry.history.where((visit) => _resolveVisit(visit) != null));
+        ..addAll(entry.history.where((id) => _tabs.any((tab) => tab.id == id)));
     } else {
-      _restoreVisit(retained.isEmpty ? _tabs.first : retained.removeLast());
+      _activeId = retained.isEmpty ? 'home' : retained.removeLast();
     }
     _playbackEntry = null;
     _browseId = _activeId;
@@ -368,37 +315,6 @@ final class WorkspaceTabs {
   }
 
   List<WorkspaceTab> get tabs => List.unmodifiable(_tabs);
-  Iterable<WorkspaceTab> get _retainedTabs {
-    final order = _retentionOrder;
-    if (order == null) return _tabs;
-    final byId = {for (final tab in _tabs) tab.id: tab};
-    return order.map((id) => byId[id]).nonNulls;
-  }
-
-  void _insertTab(WorkspaceTab tab, {bool afterActive = false}) {
-    final order = _retentionOrder;
-    if (order != null) {
-      order.insert(
-        afterActive ? order.indexOf(activeId) + 1 : order.length,
-        tab.id,
-      );
-    }
-    _tabs.insert(afterActive ? activeIndex + 1 : _tabs.length, tab);
-  }
-
-  /// [targetIndex] is the final strip index, including the fixed root.
-  /// Moving a tab is neither a visit nor a request to mount its page.
-  bool moveTab(String id, int targetIndex) {
-    if (_sharedPlayer || targetIndex <= 0 || targetIndex >= _tabs.length) {
-      return false;
-    }
-    final index = _tabs.indexWhere((tab) => tab.id == id);
-    if (index < 0 || index == targetIndex || _tabs[index].pinned) return false;
-    _retentionOrder ??= [for (final tab in _tabs) tab.id];
-    _tabs.insert(targetIndex, _tabs.removeAt(index));
-    return true;
-  }
-
   String get activeId => _activeId;
   int get activeIndex => _tabs.indexWhere((tab) => tab.id == _activeId);
   WorkspaceTab get active => _tabs[activeIndex];
@@ -407,17 +323,11 @@ final class WorkspaceTabs {
   bool get canGoBack {
     if (_singleMode && active.pinned) return false;
     if (_dualMode) return active.isPlayback || canGoBackBrowsing;
+    // History is bounded; a deep page must still be able to reach the root
+    // after repeated visits have pushed its original root visit out.
     if (_singleMode) return true;
-    return _previousVisit(includePlayback: true, leaving: activeId) != null;
+    return _backHistory.any((id) => id != activeId);
   }
-
-  // A visit to an ordinary page followed by a return to the same player
-  // must be unwound before an older source change in that player.
-  bool get _popMediaFirst =>
-      _sharedPlayer &&
-      active.isPlayback &&
-      hasPlaybackHistory &&
-      (!_singleMode || _backHistory.length <= _playbackHistory.last.depth);
 
   /// Resolves a preview without selecting a page or consuming its history.
   WorkspaceTab? backDestination({
@@ -435,17 +345,21 @@ final class WorkspaceTabs {
           : origin;
     }
     if (!canGoBack) return null;
-    if (_popMediaFirst) {
-      final origin = _singleMode || includePlayback
-          ? _playbackBrowseOrigin
-          : null;
-      if (origin != null) return origin;
+    if (_singleMode && active.isPlayback && _playbackHistory.isNotEmpty) {
       return WorkspaceTab(
         id: activeId,
         location: _playbackHistory.last.location,
       );
     }
     if (_dualMode && active.isPlayback) {
+      final origin = includePlayback ? _playbackBrowseOrigin : null;
+      if (origin != null) return origin;
+      if (_playbackHistory.isNotEmpty) {
+        return WorkspaceTab(
+          id: activeId,
+          location: _playbackHistory.last.location,
+        );
+      }
       return _tabs.firstWhere((tab) => tab.id == _browseId);
     }
     return _previousVisit(
@@ -459,10 +373,8 @@ final class WorkspaceTabs {
     _unopenedTabs.remove(id);
     if (id != _activeId) {
       if (!traversingPlayback) _playbackTraversal = null;
-      _backHistory.add(active);
-      if (!_sharedPlayer && _backHistory.length > maximumHistory) {
-        _backHistory.removeRange(0, _backHistory.length - maximumHistory);
-      }
+      _backHistory.add(_activeId);
+      if (_backHistory.length > maximumHistory) _backHistory.removeAt(0);
       _activeId = id;
     }
     if (active.isPlayback) {
@@ -483,62 +395,30 @@ final class WorkspaceTabs {
       ..add(_activeId);
   }
 
-  /// Leave the media slot mounted. Selecting it again re-adds the browser
-  /// visit, restoring the exact depth used to order media and page history.
-  bool minimizePlayback(String id) {
-    if (id != activeId || !active.isPlayback) return false;
-    final previous = _dualMode
-        ? _tabs.where((tab) => tab.id == _browseId).firstOrNull
-        : _previousVisit(includePlayback: false, leaving: id);
-    // The root may currently be the autoplay feed. Do not let that feed
-    // immediately take playback away from the newly minimized video.
-    if ((previous == null || previous.isFeatured) && _tabs.first.isFeatured) {
-      _tabs[0] = WorkspaceTab(
-        id: 'home',
-        location: Uri(path: '/'),
-        pinned: true,
-      );
-    }
-    final destination = previous == null || previous.isFeatured
-        ? _tabs.first
-        : previous;
-    _consumeBackThrough(destination.id);
-    _restoreVisit(destination);
-    _browseId = destination.id;
-    _trimHistory();
-    return true;
-  }
-
   /// Back traverses visits, rather than the visual order of the tab strip.
   bool goBack({bool includePlayback = false}) {
     if (!canGoBack) return false;
-    if (_popMediaFirst) {
-      final origin = _singleMode || includePlayback
-          ? _playbackBrowseOrigin
-          : null;
+    if (_singleMode && active.isPlayback && _playbackHistory.isNotEmpty) {
+      return _movePlaybackSlot(active, backwards: true);
+    }
+    if (_dualMode && active.isPlayback) {
+      if (_playbackHistory.isEmpty) return close(activeId);
+      final origin = includePlayback ? _playbackBrowseOrigin : null;
       if (!_movePlaybackSlot(active, backwards: true)) return false;
       if (origin != null) {
         // A -> profile -> B. Restore A in the hidden slot as B returns to
         // the profile; its next Back can now reveal the original A.
         _consumeBackThrough(origin.id);
-        _restoreVisit(origin);
-        _browseId = origin.id;
+        _activeId = _browseId = origin.id;
         _trimHistory();
       }
       return true;
     }
-    if (_dualMode) {
-      return active.isPlayback
-          ? close(activeId)
-          : goBackBrowsing(includePlayback: includePlayback);
-    }
+    if (_dualMode) return goBackBrowsing(includePlayback: includePlayback);
     _trimHistory();
     final leaving = _activeId;
     _playbackTraversal = null;
-    final previous =
-        _previousVisit(includePlayback: true, leaving: leaving) ?? _tabs.first;
-    _consumeBackThrough(previous.id);
-    _restoreVisit(previous);
+    _activeId = _backHistory.isEmpty ? 'home' : _backHistory.removeLast();
     if (!active.isPlayback) {
       _browseId = _activeId;
     } else if (_playbackId != activeId) {
@@ -547,14 +427,12 @@ final class WorkspaceTabs {
     }
     if (active.isPlayback) _rememberPlaybackVisit();
     _trimHistory();
-    if (_singleMode && !_backHistory.any((visit) => visit.id == leaving)) {
-      close(leaving);
-    }
+    if (_singleMode && !_backHistory.contains(leaving)) close(leaving);
     return true;
   }
 
   void _trimHistory() {
-    while (_backHistory.isNotEmpty && _backHistory.last.id == _activeId) {
+    while (_backHistory.isNotEmpty && _backHistory.last == _activeId) {
       _backHistory.removeLast();
     }
   }
@@ -564,25 +442,25 @@ final class WorkspaceTabs {
       select(_browseId);
       return active;
     }
-    if (_singleMode || atCapacity(playback: false)) return active;
+    if (_tabs.length >= maximumTabs) return active;
     final tab = WorkspaceTab(
       id: 'tab-${_nextId++}',
       location: Uri(path: '/'),
     );
-    _insertTab(tab);
+    _tabs.add(tab);
     _activate(tab.id);
     return tab;
   }
 
   /// Keep the current selection and its visit history until this link is used.
   bool addBackgroundTab(Uri route) {
-    if (_sharedPlayer) return false;
+    if (_dualMode || _singleMode || _tabs.length >= maximumTabs) return false;
     final parameters = {...route.queryParameters}..remove('tab');
     final location = route.replace(queryParameters: parameters);
     final tab = WorkspaceTab(id: 'tab-$_nextId', location: location);
-    if (tab.isRoot || atCapacity(playback: tab.isPlayback)) return false;
+    if (tab.isRoot) return false;
     _nextId++;
-    _insertTab(tab);
+    _tabs.add(tab);
     _unopenedTabs.add(tab.id);
     return true;
   }
@@ -596,80 +474,46 @@ final class WorkspaceTabs {
     if (expectedLocation != null && previous.location != expectedLocation) {
       return false;
     }
-    final target = WorkspaceTab(id: '', location: route);
-    if (previous.pinned && !target.isRoot) {
-      return false;
-    }
-    if (previous.isPlayback != target.isPlayback &&
-        atCapacity(playback: target.isPlayback)) {
+    if (previous.pinned && !WorkspaceTab(id: '', location: route).isRoot) {
       return false;
     }
     final parameters = {...route.queryParameters}..remove('tab');
-    final location = route.replace(queryParameters: parameters);
     _tabs[index] = WorkspaceTab(
       id: previous.id,
-      location: location,
+      location: route.replace(queryParameters: parameters),
       pinned: previous.pinned,
-      playbackTitle: previous.location.path == route.path
-          ? previous.playbackTitle
+      videoTitle: previous.location.path == route.path
+          ? previous.videoTitle
           : null,
-      mediaTitle: previous.location == location ? previous.mediaTitle : null,
     );
     return true;
   }
 
-  /// The title belongs to the media path, independent of its query parameters.
+  /// Metadata belongs to the video, independent of its selected part or queue.
   /// Late responses must not rename a reused or closed playback tab.
-  bool updatePlaybackTitle(String id, String title, {required Uri location}) {
+  bool updateVideoTitle(String id, String title, {required Uri location}) {
     final index = _tabs.indexWhere((tab) => tab.id == id);
     if (index < 0) return false;
     final previous = _tabs[index];
     final value = title.trim();
-    if (!(previous.isVideo || previous.isPgc || previous.isLive) ||
+    if (!previous.isVideo ||
         previous.location.path != location.path ||
         value.isEmpty ||
-        previous.playbackTitle == value) {
+        previous.videoTitle == value) {
       return false;
     }
     _tabs[index] = WorkspaceTab(
       id: previous.id,
       location: previous.location,
       pinned: previous.pinned,
-      playbackTitle: value,
-      mediaTitle: previous.mediaTitle,
-    );
-    return true;
-  }
-
-  /// Unlike a tab label, a window title depends on the complete selection,
-  /// including cid and ep. Never apply a retained preview's metadata.
-  bool updateMediaTitle(String id, String title, {required Uri location}) {
-    final index = _tabs.indexWhere((tab) => tab.id == id);
-    if (index < 0) return false;
-    final previous = _tabs[index];
-    final value = title.trim().isEmpty ? null : title.trim();
-    if ((!previous.isPlayback && !previous.isFeatured) ||
-        previous.location != location ||
-        previous.mediaTitle == value) {
-      return false;
-    }
-    _tabs[index] = WorkspaceTab(
-      id: id,
-      location: location,
-      pinned: previous.pinned,
-      playbackTitle: previous.playbackTitle,
-      mediaTitle: value,
+      videoTitle: value,
     );
     return true;
   }
 
   /// Primary destinations select home; explicit feed tabs and detail routes
   /// retain their independent page identities.
-  bool acceptRoute(
-    Uri route, {
-    bool primaryMessages = false,
-    bool insertAfterActive = false,
-  }) {
+  bool acceptRoute(Uri route, {bool primaryMessages = false}) {
     final requestedId = route.queryParameters['tab'];
     final parameters = {...route.queryParameters}..remove('tab');
     final location = route.replace(queryParameters: parameters);
@@ -677,7 +521,9 @@ final class WorkspaceTabs {
     if (_singleMode &&
         target.isPlayback &&
         !active.isPlayback &&
-        !_backHistory.any((tab) => tab.isPlayback)) {
+        !_backHistory.any(
+          (id) => _tabs.any((tab) => tab.id == id && tab.isPlayback),
+        )) {
       _playbackEntry = (
         id: activeId,
         location: active.location,
@@ -712,14 +558,13 @@ final class WorkspaceTabs {
       _trimHistory();
       return true;
     }
-    if (_sharedPlayer && target.isPlayback && _playbackId != null) {
+    if (_dualMode && target.isPlayback && _playbackId != null) {
       final slot = _tabs.firstWhere((tab) => tab.id == _playbackId);
       // Route commits and part/quality updates are not new media visits.
       if (slot.location.path != location.path) {
-        _playbackHistory.add((
+        _appendPlaybackLocation(_playbackHistory, (
           location: slot.location,
           browseOrigin: active.isPlayback ? null : activeId,
-          depth: _backHistory.length + (active.isPlayback ? 0 : 1),
         ));
         _playbackForward.clear();
       }
@@ -730,7 +575,7 @@ final class WorkspaceTabs {
     final known = _tabs.indexWhere((tab) => tab.id == requestedId);
     if (known >= 0 && (!_tabs[known].pinned || target.isRoot)) {
       final previous = _tabs[known];
-      if (!updateLocation(previous.id, location)) return false;
+      updateLocation(previous.id, location);
       _activate(previous.id);
       return true;
     }
@@ -739,47 +584,37 @@ final class WorkspaceTabs {
       _activate('home');
       return true;
     }
-    final existing = _retainedTabs
-        .where((tab) => tab.location == location)
-        .firstOrNull;
+    final existing = _tabs.where((tab) => tab.location == location).firstOrNull;
     if (existing != null) {
       _activate(existing.id);
       return true;
     }
-    if (atCapacity(playback: target.isPlayback)) return false;
-    _makeRoom();
+    if (_tabs.length >= maximumTabs) {
+      if (!_dualMode && !_singleMode) return false;
+      // Single/dual mode has no tab-close UI. Protect the last playback page
+      // while browsing spaces, and evict an older inactive page at capacity.
+      close(
+        _tabs
+            .firstWhere(
+              (tab) =>
+                  !tab.pinned &&
+                  tab.id != _activeId &&
+                  (!_dualMode ||
+                      (tab.id != _browseId && tab.id != _playbackId)) &&
+                  (!_singleMode ||
+                      (tab.id != _playbackId && tab.id != _playbackEntry?.id)),
+            )
+            .id,
+      );
+    }
     final tab = WorkspaceTab(id: 'tab-${_nextId++}', location: location);
-    _insertTab(tab, afterActive: insertAfterActive);
+    _tabs.add(tab);
     _activate(tab.id);
     return true;
   }
 
   void select(String id) {
     if (_tabs.any((tab) => tab.id == id)) _activate(id);
-  }
-
-  void _restoreVisit(WorkspaceTab destination) {
-    _mountVisit(destination);
-    _activeId = destination.id;
-  }
-
-  void _mountVisit(WorkspaceTab destination) {
-    if (!_tabs.any((tab) => tab.id == destination.id)) {
-      _makeRoom();
-      _insertTab(destination);
-    }
-  }
-
-  void _makeRoom() {
-    if (!_sharedPlayer || _tabs.length < maximumTabs) return;
-    final evicted = _retainedTabs.firstWhere(
-      (tab) =>
-          !tab.pinned &&
-          tab.id != _activeId &&
-          tab.id != _playbackId &&
-          tab.id != (_dualMode ? _browseId : _playbackEntry?.id),
-    );
-    _close(evicted.id, keepVisits: !evicted.isPlayback);
   }
 
   void cycle({bool backwards = false}) {
@@ -794,22 +629,18 @@ final class WorkspaceTabs {
     return _tabs[activeIndex > 0 ? activeIndex - 1 : 1];
   }
 
-  bool close(String id) => _close(id, keepVisits: false);
-
-  bool _close(String id, {required bool keepVisits}) {
+  bool close(String id) {
     if (_dualMode && id == _browseId) return false;
     final index = _tabs.indexWhere((tab) => tab.id == id);
     if (index < 0 || _tabs[index].pinned) return false;
     final wasActive = _activeId == id;
     _tabs.removeAt(index);
-    _retentionOrder?.remove(id);
     _unopenedTabs.remove(id);
     _playbackVisits.remove(id);
     _playbackTraversal?.remove(id);
-    if (!keepVisits) _backHistory.removeWhere((visit) => visit.id == id);
+    _backHistory.removeWhere((previous) => previous == id);
     if (id == _playbackId) {
       _playbackId = null;
-      _playbackEntry = null;
       clearPlaybackHistory();
     }
     if (id == _browseId) _browseId = 'home';

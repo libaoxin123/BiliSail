@@ -1,9 +1,5 @@
 # 参考项目、证据与采用边界
 
-消息提醒和助手跳转只读对照[官方 Android 客户端](https://dl.hdslb.com/mobile/latest/android64/iBiliPlayer-bili.apk) 9.24.0（9240300，SHA-256 `640808d91a9b8c51efe9056a984cddba3a67a99e2509dce52eb6b91dc0c1d09d`）的提醒模型、[官方消息站前端](https://s1.hdslb.com/bfs/static/2233-monorepo/message-pc/static/js/index.24d6ff5c.js)的客服路由和 [PiliPlus `b361d3e8`](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/b361d3e80baaa4471d06229574159303a4929a19/lib) 的 `grpc/bilibili/app/im/v1`、`pages/whisper/widgets/item.dart`、`utils/extension/three_dot_ext.dart`、`pages/whisper_detail/widget/chat_item.dart`、`utils/app_scheme.dart` 和 `pages/webview/view.dart`。仅核对协议字段、折叠页类型和链接分发行为，使用已有 Protobuf 读取器和 WebView 依赖独立实现。未引入参考项目源码、生成文件、资源或二进制。见[未读状态与助手网页](validation/grpc-messages-and-favorites.md)。
-
-2026-11-28 只读核对 Bili-Space 的独立 SVG、内联路径、官网资源快照、SVGA 与本地交互动效。视频详情、精选和动态的首批互动图标使用独立绘制的 Flutter 图形。具体来源和实现见 [Bili-Space 图标来源与 BiliSail 互动图标](ui-redesign/bili-space-icons-2026-11-28.md)。
-
 2026-11-17 播放底层对齐只读核对 PiliPlus `217fb54f51f6764176319bbdedab2a7522d75401` 的 `lib/plugin/pl_player/controller.dart`、`lib/utils/storage_pref.dart`、`models/hwdec_type.dart` 及其锁定的 media-kit 核心 `73771ec38176be2d984a3049c28177bce23b54a0`；核对本机两应用实际 libmpv／FFmpeg 版本与固定 mpv 的 curl／lavf 源码。独立实现 HTTP 路径、同步、音频、seek 和解码队列行为对齐；无 GPLv3 应用源码／资源复制、相邻仓库／Pub 缓存修改或依赖替换。逐项采用边界及受控失声复现见[底层对齐记录](validation/piliplus-playback-parity-2026-11-17.md)。
 
 2026-11-17 评论链接只读参考 PiliPlus `217fb54f51f6764176319bbdedab2a7522d75401` 的评论富文本、`ReplyContent.jumpUrl` 和视频 scheme 分发，核对其实际 overrides／锁文件。仅借鉴服务端链接标题、行内图标和 BV／AV 视频身份的职责，独立实现本项目纯 Dart 解析、协议字段映射与共享评论组件；未复制 GPLv3 应用源码／资源、修改相邻仓库或依赖。来源、行为及验证见[专项记录](validation/comment-video-links-2026-11-17.md)。
@@ -172,9 +168,7 @@
 
 本地 `bili-kernel` 根 [LICENSE](../../bili-kernel/LICENSE) 是 GPL-3.0 文本，但已查看的多个 C# 文件头写 MIT，存在需要厘清的来源信息。本地 `biliuwp-lite` 用 `rg --files` 搜索未找到 LICENSE 命名文件，这不等于可随意复制其代码或资源。
 
-初始实现参考职责、协议入口和 UWP 实际界面，自行编写 Dart，没有复制 C# 或 Protobuf 文件。本轮按用户明确要求采用 `biliuwp-lite` 的业务图标字体、等级/认证图片和启动图标；具体来源、哈希和生成方法见 [资源清单](../assets/README.md)。2026-10-07 启动图标已替换为按 BiliSail 名称设计的小电视与船帆角标，当前采用第二轮 C 版；官网视觉参考、保留方案和提示词见 [品牌资源说明](../assets/branding/README.md)，业务图标的既有来源不变。本地参考仓库未找到明确覆盖这些资源的 LICENSE，本机预览采用不代表上游已授权开源或再分发。弹幕使用按公开 wire 字段编写的最小有界解析器，来源见 [API 验证记录](validation/api-endpoints.md)。测试媒体由本机 FFmpeg 的合成信号生成。依赖与原生来源见 [第三方说明](../THIRD_PARTY_NOTICES.md)。
-
-项目自有源码采用 [GNU General Public License v3.0](../LICENSE)（`GPL-3.0-only`）。
+初始实现参考职责、协议入口和 UWP 实际界面，自行编写 Dart，没有复制 C# 或 Protobuf 文件。本轮按用户明确要求采用 `biliuwp-lite` 的业务图标字体、等级/认证图片和启动图标；具体来源、哈希和生成方法见 [资源清单](../assets/README.md)。2026-10-07 启动图标已替换为按 BiliSail 名称设计的小电视与船帆角标，当前采用第二轮 C 版；官网视觉参考、保留方案和提示词见 [品牌资源说明](../assets/branding/README.md)，业务图标的既有来源不变。本地参考仓库未找到明确覆盖这些资源的 LICENSE，本机预览采用不代表上游已授权开源或再分发。弹幕使用按公开 wire 字段编写的最小有界解析器，来源见 [API 验证记录](validation/api-endpoints.md)。测试媒体由本机 FFmpeg 的合成信号生成。依赖与原生来源见 [第三方说明](../THIRD_PARTY_NOTICES.md)；项目自己的最终开源许可证留待采用范围明确后决定。
 
 ### CI/CD 补充参考（2026-10-06）
 
@@ -266,7 +260,7 @@
 3. HLS/HTTP-FLV 在目标设备上的稳定性、可用 codec、直播消息压缩版本。
 4. 最低 OS、实际设备基线、Flutter/插件组合、包体积与发布方式。
 5. 弹幕渲染预算是否达标，是否需要第三方 painter 或 Rust 的纯计算模块。
-6. 参考实现、schema 和原生二进制的许可与分发声明。
+6. 参考实现/schema 的具体采用许可、项目最终许可证、native binary notices。
 
 这些事项已有 M0/M4 的决策出口。Windows 的已测子项见实测记录；其余仍不应被描述成已验证事实。
 

@@ -11,7 +11,6 @@ import '../core/presentation/input_scope.dart';
 import '../core/presentation/window_orientation_host.dart';
 import '../features/settings/domain/shortcut_settings.dart';
 import '../shared/ui/app_notice.dart';
-import '../shared/ui/playback_navigation.dart';
 import '../shared/ui/responsive_layout_scope.dart';
 import '../domain/responsive_layout_settings.dart';
 import '../domain/wheel_scroll_animation.dart';
@@ -24,7 +23,6 @@ class WorkspacePlaybackWindow extends StatefulWidget {
   const WorkspacePlaybackWindow({
     super.key,
     required this.child,
-    this.title = '哔帆 · 播放',
     required this.shortcuts,
     required this.onBack,
     required this.onClose,
@@ -41,7 +39,6 @@ class WorkspacePlaybackWindow extends StatefulWidget {
   });
 
   final Widget child;
-  final String title;
   final ShortcutSettings shortcuts;
   final VoidCallback onBack;
   final VoidCallback onClose;
@@ -71,17 +68,10 @@ class _WorkspacePlaybackWindowState extends State<WorkspacePlaybackWindow> {
   Timer? _captionTimer;
   Timer? _themeTimer;
 
-  bool get _playerNavigation =>
-      playbackWindowUsesPlayerNavigation(widget.theme.platform);
-
   void _scheduleWindowTheme() {
     _themeTimer?.cancel();
     final window = _window;
-    if (_playerNavigation ||
-        window == null ||
-        !window.hasCustomPlaybackTitleBar) {
-      return;
-    }
+    if (window == null || !window.hasCustomPlaybackTitleBar) return;
     // DWM may pump native messages; update outside the Flutter frame stack.
     _themeTimer = Timer(Duration.zero, () {
       _themeTimer = null;
@@ -158,7 +148,7 @@ class _WorkspacePlaybackWindowState extends State<WorkspacePlaybackWindow> {
     if (window != null) window.onMiniPlayerClose = widget.onClose;
     _scheduleWindowTheme();
     if (previous != null) _unbindBack(previous);
-    if (window == null || _playerNavigation) return;
+    if (window == null) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted || !identical(_window, window)) return;
       _captionTimer = Timer(Duration.zero, () {
@@ -225,7 +215,7 @@ class _WorkspacePlaybackWindowState extends State<WorkspacePlaybackWindow> {
     final window = WindowServiceScope.maybeOf(context);
     final orientation = WindowOrientationHost.orientationOf(context);
     return MaterialApp(
-      title: widget.title,
+      title: '哔帆 · 播放',
       theme: widget.theme,
       debugShowCheckedModeBanner: false,
       locale: const Locale('zh', 'CN'),
@@ -281,11 +271,8 @@ class _WorkspacePlaybackWindowState extends State<WorkspacePlaybackWindow> {
         body: SafeArea(
           child: Column(
             children: [
-              if (!_playerNavigation &&
-                  window != null &&
-                  window.hasCustomPlaybackTitleBar)
+              if (window != null && window.hasCustomPlaybackTitleBar)
                 PlaybackWindowChrome(
-                  title: widget.title,
                   window: window,
                   onBack: _nativeBack,
                   onHome: _nativeHome,

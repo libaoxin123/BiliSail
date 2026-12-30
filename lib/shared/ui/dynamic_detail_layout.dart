@@ -60,12 +60,7 @@ class _DynamicDetailLayoutState extends State<DynamicDetailLayout> {
                     ),
                     child: SingleChildScrollView(
                       key: const PageStorageKey('dynamic-detail-content'),
-                      padding: EdgeInsets.fromLTRB(
-                        12,
-                        12,
-                        12,
-                        12 + MediaQuery.paddingOf(context).bottom,
-                      ),
+                      padding: const EdgeInsets.all(12),
                       child: widget.content,
                     ),
                   )

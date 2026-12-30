@@ -16,7 +16,7 @@ using Result = flutter::MethodResult<EncodableValue>;
 class ImagePickerChannel::Impl final {
  public:
   Impl(flutter::BinaryMessenger* messenger, ViewResolver resolve_view,
-       DialogFactory factory)
+       image_picker::Request::Factory factory)
       : channel_(messenger, "bilisail/image_picker",
                  &flutter::StandardMethodCodec::GetInstance()),
         resolve_view_(std::move(resolve_view)),
@@ -29,8 +29,7 @@ class ImagePickerChannel::Impl final {
       control_ = nullptr;
     }
     channel_.SetMethodCallHandler([this](const auto& call, auto result) {
-      const bool directory = call.method_name() == "pickDownloadDirectory";
-      if (!directory && call.method_name() != "pickImages") {
+      if (call.method_name() != "pickImages") {
         result->NotImplemented();
         return;
       }
@@ -46,41 +45,28 @@ class ImagePickerChannel::Impl final {
                                   ? std::get_if<int32_t>(&value->second)
                                   : nullptr;
       if (!wide && !narrow_id) {
-        result->Error("invalid_argument", "Expected a picker view ID.");
+        result->Error("invalid_argument", "Expected an image picker view ID.");
         return;
       }
       if (request_) {
-        result->Error("picker_busy", "A picker is already open.");
+        result->Error("picker_busy", "An image picker is already open.");
         return;
       }
       view_id_ = wide ? *wide : *narrow_id;
       owner_ = image_picker::ResolveOwner(resolve_view_, view_id_);
       if (!owner_) {
-        result->Error("window_unavailable", "The picker view is closed.");
+        result->Error("window_unavailable", "The image picker view is closed.");
         return;
       }
       if (!control_ || !SetTimer(control_, 1, 30, nullptr)) {
-        result->Error("picker_failed", "Could not schedule selection.");
+        result->Error("picker_failed", "Could not schedule image selection.");
         return;
       }
       try {
-        const auto mode = directory ? image_picker::Mode::kDownloadDirectory
-                                    : image_picker::Mode::kImages;
-        std::string initial;
-        if (directory) {
-          const auto it = args->find(EncodableValue("initialDirectory"));
-          if (it != args->end()) {
-            if (const auto* path = std::get_if<std::string>(&it->second))
-              initial = *path;
-          }
-        }
-        request_ = std::make_unique<image_picker::Request>(
-            owner_, [factory = factory_, mode, initial = std::move(initial)] {
-              return factory(mode, initial);
-            });
+        request_ = std::make_unique<image_picker::Request>(owner_, factory_);
       } catch (...) {
         KillTimer(control_, 1);
-        result->Error("picker_failed", "Could not start selection.");
+        result->Error("picker_failed", "Could not start image selection.");
         return;
       }
       pending_ = std::move(result);
@@ -112,11 +98,11 @@ class ImagePickerChannel::Impl final {
     request_.reset();
     auto result = std::move(pending_);
     if (!current) {
-      result->Error("window_unavailable", "The picker view is closed.");
+      result->Error("window_unavailable", "The image picker view is closed.");
     } else if (selection.status == HRESULT_FROM_WIN32(ERROR_CANCELLED)) {
       result->Success(EncodableValue(flutter::EncodableList{}));
     } else if (selection.status != S_OK) {
-      result->Error("picker_failed", "Could not read selection.",
+      result->Error("picker_failed", "Could not select images.",
                     EncodableValue(static_cast<int32_t>(selection.status)));
     } else {
       flutter::EncodableList paths;
@@ -137,7 +123,7 @@ class ImagePickerChannel::Impl final {
 
   flutter::MethodChannel<EncodableValue> channel_;
   ViewResolver resolve_view_;
-  DialogFactory factory_;
+  image_picker::Request::Factory factory_;
   HWND control_ = nullptr;
   HWND owner_ = nullptr;
   int64_t view_id_ = -1;
@@ -147,7 +133,7 @@ class ImagePickerChannel::Impl final {
 
 ImagePickerChannel::ImagePickerChannel(flutter::BinaryMessenger* messenger,
                                        ViewResolver resolve_view,
-                                       DialogFactory factory)
+                                       image_picker::Request::Factory factory)
     : impl_(std::make_unique<Impl>(messenger, std::move(resolve_view),
                                    std::move(factory))) {}
 ImagePickerChannel::~ImagePickerChannel() = default;

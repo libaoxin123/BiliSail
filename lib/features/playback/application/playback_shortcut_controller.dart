@@ -69,7 +69,6 @@ final class PlaybackShortcutController extends ChangeNotifier {
       ShortcutAction.seekBack,
       ShortcutAction.seekForward,
       ShortcutAction.seekLarge,
-      ShortcutAction.skipSegment,
       ShortcutAction.slower,
       ShortcutAction.faster,
       ShortcutAction.toggleRate,
@@ -244,12 +243,6 @@ final class PlaybackShortcutController extends ChangeNotifier {
         await session.seekBy(Duration(seconds: settings().seekSeconds));
       case ShortcutAction.seekLarge:
         await session.seekBy(const Duration(seconds: 90));
-      case ShortcutAction.skipSegment:
-        final segment = session.currentSponsor;
-        if (stroke.phase != InputPhase.down || segment == null) {
-          return CommandOutcome.noOp;
-        }
-        await session.skipSponsor(segment);
       case ShortcutAction.volumeUp:
         return adjustVolume(5);
       case ShortcutAction.volumeDown:

@@ -37,9 +37,7 @@ try {
     Start-Sleep -Milliseconds 100
   }
   $port = (Get-Content -LiteralPath $serverState -Raw | ConvertFrom-Json).port
-  & flutter build apk --profile --target-platform android-arm64 --split-per-abi --target integration_test/android_fullscreen_orientation_test.dart `
-    "--dart-define=GESTURE_FIXTURE_BASE=http://127.0.0.1:$port" $AndroidDevelopmentBuildArgument `
-    "--dart-define=BILISAIL_RELEASE_VERSION=$(Get-AndroidDevelopmentVersion)"
+  & flutter build apk --profile --target-platform android-arm64 --split-per-abi --target integration_test/android_fullscreen_orientation_test.dart "--dart-define=GESTURE_FIXTURE_BASE=http://127.0.0.1:$port" $AndroidDevelopmentBuildArgument
   if ($LASTEXITCODE -ne 0) { throw 'Player gesture test APK build failed.' }
   $apk = Join-Path $output 'player-gestures-profile.apk'
   Copy-Item -LiteralPath 'build/app/outputs/flutter-apk/app-arm64-v8a-profile.apk' -Destination $apk

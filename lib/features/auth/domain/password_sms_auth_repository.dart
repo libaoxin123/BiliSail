@@ -1,8 +1,7 @@
 import 'auth_repository.dart';
 
 final class PasswordSmsLoginAttempt {
-  PasswordSmsLoginAttempt({this.clientKind = AppClientKind.androidPhone});
-  final AppClientKind clientKind;
+  PasswordSmsLoginAttempt();
 }
 
 final class LoginCaptchaProof {
@@ -30,11 +29,8 @@ final class PasswordSmsLoginStep {
   final bool canRefreshCaptcha;
 }
 
-abstract interface class PasswordSmsAuthRepository
-    implements AppLoginRepository {
-  PasswordSmsLoginAttempt? beginPasswordSmsLogin({
-    AppClientKind clientKind = AppClientKind.androidPhone,
-  });
+abstract interface class PasswordSmsAuthRepository implements AuthRepository {
+  PasswordSmsLoginAttempt? beginPasswordSmsLogin();
   Future<PasswordSmsLoginStep> loginWithPassword(
     PasswordSmsLoginAttempt attempt,
     String username,

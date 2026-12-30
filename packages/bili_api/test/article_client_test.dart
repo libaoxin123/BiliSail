@@ -11,69 +11,6 @@ const _id = '12345678901234567890';
 
 void main() {
   test(
-    'lotteries in opus and legacy article quotes use the dynamic ID',
-    () async {
-      final paragraphs = [
-        {
-          'para_type': 4,
-          'blockquote': {
-            'children': [
-              {
-                'para_type': 1,
-                'text': {
-                  'nodes': [
-                    {
-                      'rich': {
-                        'type': 'RICH_TEXT_NODE_TYPE_LOTTERY',
-                        'orig_text': '互动抽奖',
-                        'jump_url': '//t.bilibili.com/111',
-                      },
-                    },
-                  ],
-                },
-              },
-            ],
-          },
-        },
-      ];
-      final client = ArticleClient(
-        BiliApiClient(
-          transport: _Transport({
-            _legacy: {
-              'id': '123',
-              'dyn_id_str': _id,
-              'opus': {
-                'content': {'paragraphs': paragraphs},
-              },
-            },
-            _opus: {
-              'item': {
-                'id_str': _id,
-                'modules': [
-                  {
-                    'module_content': {'paragraphs': paragraphs},
-                  },
-                ],
-              },
-            },
-          }),
-        ),
-      );
-      for (final opus in [true, false]) {
-        final article = await client.read(opus ? _id : '123', opus: opus);
-        final span = article.blocks.single.text.single;
-        expect(span.text, '互动抽奖');
-        expect(
-          span.link,
-          Uri.parse(
-            'https://www.bilibili.com/h5/lottery/result?business_id=$_id',
-          ),
-        );
-      }
-    },
-  );
-
-  test(
     'collection preserves server order, decimal IDs and empty collections',
     () async {
       const path = '/x/article/list/web/articles';
@@ -138,47 +75,6 @@ void main() {
         (false, 1, true, 20, 9, 4),
       );
       expect(transport.getCalls.last.queryParameters['w_rid'], isNotEmpty);
-    },
-  );
-
-  test(
-    'article history uses the authenticated CV form and never retries',
-    () async {
-      final transport = _Transport({});
-      final api = BiliApiClient(transport: transport);
-      final client = ArticleClient(api);
-      await expectLater(
-        client.reportHistory('123'),
-        throwsA(
-          isA<ApiFailure>().having(
-            (e) => e.category,
-            'category',
-            ApiFailureCategory.authentication,
-          ),
-        ),
-      );
-      api.cookieJar.receive(Uri.https('api.bilibili.com', '/'), [
-        'SESSDATA=fixture; Path=/; Secure',
-        'bili_jct=fixture-csrf; Path=/; Secure',
-      ]);
-      await expectLater(client.reportHistory('cv123'), throwsArgumentError);
-      expect(transport.posts, isEmpty);
-      await client.reportHistory('123');
-      expect(
-        transport.posts.single.$1,
-        Uri.https('api.bilibili.com', '/x/v2/history/report'),
-      );
-      expect(transport.posts.single.$2, {
-        'aid': '123',
-        'type': '5',
-        'csrf': 'fixture-csrf',
-      });
-      transport.postCode = -400;
-      await expectLater(
-        client.reportHistory('456'),
-        throwsA(isA<ApiFailure>().having((e) => e.businessCode, 'code', -400)),
-      );
-      expect(transport.posts, hasLength(2));
     },
   );
 
@@ -274,23 +170,6 @@ void main() {
             'id_str': _id,
             'modules': [
               {
-                'module_top': {
-                  'display': {
-                    'album': {
-                      'pics': [
-                        {
-                          'url': 'http://i0.hdslb.com/bfs/new_dyn/top.jpg',
-                          'width': 2048,
-                          'height': 1536,
-                        },
-                        {'url': 'https://untrusted.invalid/top.jpg'},
-                        {'url': '//i0.hdslb.com/bfs/new_dyn/second.png'},
-                      ],
-                    },
-                  },
-                },
-              },
-              {
                 'module_content': {
                   'paragraphs': [
                     {
@@ -336,19 +215,17 @@ void main() {
       expect(article.blocks.map((block) => block.kind), [
         ApiArticleBlockKind.image,
         ApiArticleBlockKind.image,
-        ApiArticleBlockKind.image,
-        ApiArticleBlockKind.image,
         ApiArticleBlockKind.divider,
       ]);
-      expect(article.blocks.map((block) => block.image?.toString()), [
-        'https://i0.hdslb.com/bfs/new_dyn/top.jpg',
-        'https://i0.hdslb.com/bfs/new_dyn/second.png',
+      expect(
+        article.blocks[0].image.toString(),
         'https://i0.hdslb.com/bfs/new_dyn/article.png',
+      );
+      expect(article.blocks[0].aspectRatio, 1080 / 1920);
+      expect(
+        article.blocks[1].image.toString(),
         'https://i0.hdslb.com/bfs/article/line.png',
-        null,
-      ]);
-      expect(article.blocks[0].aspectRatio, 2048 / 1536);
-      expect(article.blocks[2].aspectRatio, 1080 / 1920);
+      );
     },
   );
 
@@ -712,17 +589,6 @@ void main() {
               'module_blocked': {'title': '内容受限', 'hint_message': '请先登录'},
             },
             {
-              'module_top': {
-                'display': {
-                  'album': {
-                    'pics': [
-                      {'url': '//i0.hdslb.com/bfs/new_dyn/blocked.png'},
-                    ],
-                  },
-                },
-              },
-            },
-            {
               'module_content': {'paragraphs': _paragraphs},
             },
             {
@@ -895,12 +761,11 @@ final class _Transport
   final getCalls = <Uri>[];
 
   final posts = <(Uri, Map<String, Object?>)>[];
-  int postCode = 0;
   ApiHttpResponse _record(Uri uri, Map<String, Object?> body) {
     posts.add((uri, body));
     return ApiHttpResponse(
       200,
-      Uint8List.fromList(utf8.encode('{"code":$postCode}')),
+      Uint8List.fromList(utf8.encode('{"code":0}')),
       const {},
     );
   }

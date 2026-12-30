@@ -31,10 +31,8 @@ class ApiVideoExtrasRepository implements VideoExtrasRepository {
         .map(
           (item) => VideoSummary(
             id: VideoId(item.bvid),
-            aid: item.aid,
             access: mapVideoAccess(item.access),
             previewCid: item.previewCid,
-            partCount: item.partCount,
             title: item.title,
             coverUrl: item.coverUrl?.toString() ?? '',
             author: item.ownerName,

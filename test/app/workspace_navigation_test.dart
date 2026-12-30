@@ -1,13 +1,11 @@
 import 'package:bilisail/app/workspace_navigation.dart';
 import 'package:bilisail/features/feed/domain/home_channel.dart';
-import 'package:bilisail/features/settings/domain/app_settings.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
   test('live belongs to home only in compact navigation and groups match the strip order', () {
     for (final compact in [false, true]) {
-      final groups = HomeNavigation(compact: compact)
-          .groups(HomeChannel.recommended);
+      final groups = channelGroupsForNavigation(compact: compact);
       expect(groups.first, [
         HomeChannel.recommended,
         HomeChannel.popular,
@@ -25,100 +23,6 @@ void main() {
       }, HomeChannel.primaryValues.toSet());
     }
   });
-  test(
-    'each optional destination can be hidden independently at both widths',
-    () {
-      for (final compact in [false, true]) {
-        for (final tab in HomeTab.optional) {
-          final normal = HomeNavigation(compact: compact);
-          final filtered = HomeNavigation(compact: compact, hidden: {tab});
-          List<String> names(HomeNavigation navigation) => [
-            for (final section in navigation.sidebar) section.name,
-            for (final channel
-                in navigation
-                    .groups(HomeChannel.recommended)
-                    .expand((group) => group))
-              channel.name,
-          ];
-          expect(names(normal), contains(tab.name));
-          expect(
-            names(filtered),
-            names(normal).where((name) => name != tab.name),
-          );
-          expect(
-            filtered.bottom,
-            normal.bottom.where((section) => section.name != tab.name),
-          );
-        }
-      }
-    },
-  );
-  test('only fixed destinations remain when all optional tabs are hidden', () {
-    for (final compact in [false, true]) {
-      final navigation = HomeNavigation(
-        compact: compact,
-        hidden: HomeTab.values.toSet(),
-      );
-      expect(navigation.sidebar, [
-        WorkspaceSection.home,
-        WorkspaceSection.dynamic,
-        WorkspaceSection.mine,
-      ]);
-      expect(navigation.bottom, navigation.sidebar);
-      expect(navigation.channels(WorkspaceSection.home), [
-        HomeChannel.recommended,
-      ]);
-      expect(navigation.channels(WorkspaceSection.dynamic), [
-        HomeChannel.dynamic,
-      ]);
-      for (final channel in [
-        'popular',
-        'ranking',
-        'bangumi',
-        'guochuang',
-        'cinema',
-        'categories',
-      ]) {
-        expect(
-          navigation.channelFor(Uri.parse('/?channel=$channel')),
-          HomeChannel.recommended,
-        );
-      }
-      expect(
-        navigation.channelFor(Uri.parse('/?channel=videoDynamic')),
-        HomeChannel.dynamic,
-      );
-      expect(
-        navigation.groups(HomeChannel.live),
-        contains(equals([HomeChannel.live])),
-      );
-    }
-  });
-  test(
-    'return from settings drops hidden filters and preserves the workspace tab',
-    () {
-      const navigation = HomeNavigation(
-        compact: true,
-        hidden: {HomeTab.live, HomeTab.popular, HomeTab.videoDynamic},
-      );
-      for (final channel in ['live', 'popular', 'videoDynamic']) {
-        final origin = Uri.parse('/?channel=$channel&section=old&tab=12');
-        expect(navigation.settingsReturnLocation(origin).queryParameters, {
-          'channel': channel == 'videoDynamic' ? 'dynamic' : 'recommended',
-          'tab': '12',
-        });
-      }
-      for (final origin in [
-        '/?channel=bangumi&section=推荐',
-        '/me?section=history',
-      ]) {
-        expect(
-          navigation.settingsReturnLocation(Uri.parse(origin)),
-          Uri.parse(origin),
-        );
-      }
-    },
-  );
   test('primary channel destinations jump while inner tabs animate', () {
     for (final compact in [false, true]) {
       for (final from in [HomeChannel.recommended, HomeChannel.popular]) {
@@ -167,7 +71,7 @@ void main() {
     ]) {
       for (final compact in [false, true]) {
         expect(sectionForLocation(Uri.parse(path), compact: compact), section);
-        expect(HomeNavigation(compact: compact).channels(section), isEmpty);
+        expect(channelsForSection(section, compact: compact), isEmpty);
       }
     }
   });
@@ -175,7 +79,6 @@ void main() {
     'every existing channel belongs to exactly one group at either width',
     () {
       for (final compact in [true, false]) {
-        final navigation = HomeNavigation(compact: compact);
         final sections = [
           WorkspaceSection.home,
           WorkspaceSection.dynamic,
@@ -183,12 +86,13 @@ void main() {
           WorkspaceSection.mine,
         ];
         final all = [
-          for (final section in sections) ...navigation.channels(section),
+          for (final section in sections)
+            ...channelsForSection(section, compact: compact),
         ];
         expect(all.toSet(), HomeChannel.primaryValues.toSet());
         expect(all.length, HomeChannel.primaryValues.length);
         for (final section in sections) {
-          for (final channel in navigation.channels(section)) {
+          for (final channel in channelsForSection(section, compact: compact)) {
             expect(
               sectionForLocation(
                 Uri.parse('/?channel=${channel.name}'),
@@ -199,7 +103,7 @@ void main() {
           }
         }
         expect(
-          navigation.channels(WorkspaceSection.home),
+          channelsForSection(WorkspaceSection.home, compact: compact),
           containsAll([
             HomeChannel.bangumi,
             HomeChannel.guochuang,

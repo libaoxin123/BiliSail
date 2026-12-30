@@ -3,10 +3,6 @@
 #include <commctrl.h>
 #include <dwmapi.h>
 #include <flutter/standard_method_codec.h>
-#include <flutter_windows.h>
-#include <shobjidl.h>
-#include <winrt/Windows.ApplicationModel.DataTransfer.h>
-#include <winrt/Windows.Foundation.h>
 #include <windowsx.h>
 
 #include <algorithm>
@@ -220,31 +216,6 @@ class CaptionBackButton {
   bool orphaned_ = false;
 };
 
-// WinRT requests the data after ShowShareUIForWindow returns. Keep one
-// registration alive and revoke it before a new share or engine shutdown.
-class WindowShare {
- public:
-  WindowShare(HWND window, const std::string& text) {
-    const auto interop = winrt::get_activation_factory<
-        Manager, IDataTransferManagerInterop>();
-    winrt::check_hresult(interop->GetForWindow(
-        window, winrt::guid_of<Manager>(), winrt::put_abi(manager_)));
-    requested_ = manager_.DataRequested(
-        winrt::auto_revoke,
-        [content = winrt::to_hstring(text)](const auto&, const auto& args) {
-          const auto data = args.Request().Data();
-          data.Properties().Title(L"BiliSail");
-          data.SetText(content);
-        });
-    winrt::check_hresult(interop->ShowShareUIForWindow(window));
-  }
-
- private:
-  using Manager = winrt::Windows::ApplicationModel::DataTransfer::DataTransferManager;
-  Manager manager_{nullptr};
-  Manager::DataRequested_revoker requested_;
-};
-
 DesktopWindowChannel::DesktopWindowChannel(flutter::BinaryMessenger* messenger,
                                          ViewResolver resolve_view,
                                          std::function<void(HWND)> apply_icon)
@@ -306,23 +277,6 @@ DesktopWindowChannel::DesktopWindowChannel(flutter::BinaryMessenger* messenger,
         const HWND window = view ? GetAncestor(view, GA_ROOT) : nullptr;
         if (!window || !IsWindow(window)) {
           result->Error("window_unavailable", "Flutter view is unavailable.");
-          return;
-        }
-        if (call.method_name() == "shareText") {
-          const auto entry = arguments->find(flutter::EncodableValue("text"));
-          const auto* text = entry == arguments->end()
-                                 ? nullptr : std::get_if<std::string>(&entry->second);
-          if (!text || text->empty()) {
-            result->Success(flutter::EncodableValue(false));
-            return;
-          }
-          try {
-            share_.reset();
-            share_ = std::make_unique<WindowShare>(window, *text);
-            result->Success(flutter::EncodableValue(true));
-          } catch (const winrt::hresult_error&) {
-            result->Success(flutter::EncodableValue(false));
-          }
           return;
         }
         if (call.method_name() == "setMiniPlayer" || call.method_name() == "setAlwaysOnTop") {
@@ -396,7 +350,7 @@ DesktopWindowChannel::DesktopWindowChannel(flutter::BinaryMessenger* messenger,
           PostMessage(window, WM_SYSCOMMAND, SC_MINIMIZE, 0);
           result->Success();
         } else if (call.method_name() == "restoreGeometry") {
-          if (!geometry_.Restore(window, id, owner, FlutterDesktopGetDpiForMonitor)) {
+          if (!geometry_.Restore(window, id, owner)) {
             result->Error("geometry_restore_failed", "Cannot restore playback bounds.");
             return;
           }

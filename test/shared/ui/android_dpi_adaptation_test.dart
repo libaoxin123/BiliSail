@@ -21,8 +21,8 @@ void main() {
         (360.0, 1),
         (393.0, 1),
         (412.0, 1),
-        (433.0, 1),
-        (434.0, 2),
+        (447.0, 1),
+        (448.0, 2),
       ]) {
         _configure(tester, Size(width, 800), 3, 1);
         await tester.pumpWidget(
@@ -39,7 +39,6 @@ void main() {
         await tester.pumpAndSettle();
         final cards = find.byType(VideoCard);
         final first = tester.getRect(cards.at(0));
-        expect(tester.getTopLeft(cards.at(columns - 1)).dy, first.top);
         final next = tester.getRect(cards.at(columns));
         expect(next.top, greaterThan(first.bottom));
         expectDpiCards(tester);

@@ -29,13 +29,6 @@ public final class FlutterMethodChannel {
   init(name: String, binaryMessenger: Int) {}
   func invokeMethod(_ method: String, arguments: Any?) { onInvoke?(method, arguments) }
 }
-final class PictureInPictureBridge {
-  init(messenger: Int, manager: VideoOutputManager) {}
-}
-func media_kit_mpv_set_property_string(_ handle: OpaquePointer, _ name: String, _ value: String) -> Int32 {
-  precondition(name == "vo" && ["libmpv", "null"].contains(value))
-  return 0
-}
 struct MPVVideoOutParams { var dw: Int64 = 1920; var dh: Int64 = 1080; var rotate: Int64 = 0 }
 final class Evidence {
   let lock = NSLock()
@@ -58,9 +51,9 @@ enum MPVHelpers {
     return MPVVideoOutParams()
   }
 }
-class TestTexture: NSObject, FlutterTexture, ResizableTextureProtocol {
+class TextureHW: NSObject, FlutterTexture, ResizableTextureProtocol {
   private var disposed = false
-  init(updateCallback: @escaping () -> Void) {
+  init(handle: OpaquePointer, updateCallback: @escaping () -> Void) {
     super.init()
     evidence.withLock { $0.updates = updateCallback }
     if evidence.withLock({ $0.stallInitialization }) {
@@ -91,23 +84,11 @@ class TestTexture: NSObject, FlutterTexture, ResizableTextureProtocol {
     }
   }
 }
-final class TextureHW: TestTexture {
-  init?(handle: OpaquePointer, updateCallback: @escaping () -> Void) {
-    guard CommandLine.arguments[1] != "fallback" else { return nil }
-    super.init(updateCallback: updateCallback)
-  }
-}
-final class TextureSW: TestTexture {
-  init(handle: OpaquePointer, updateCallback: @escaping () -> Void) {
-    precondition(CommandLine.arguments[1] == "fallback", "Unexpected software fallback")
-    super.init(updateCallback: updateCallback)
-  }
-}
+final class TextureSW: TextureHW {}
 final class Registry: FlutterTextureRegistry {
   var textures: [Int64: FlutterTexture] = [:]
   var frames = 0
   var nextID: Int64 = 0
-  var onFrame: (() -> Void)?
   func register(_ texture: FlutterTexture) -> Int64 {
     precondition(DispatchQueue.getSpecific(key: platformQueue) == 1)
     nextID += 1; textures[nextID] = texture; return nextID
@@ -119,7 +100,6 @@ final class Registry: FlutterTextureRegistry {
   func textureFrameAvailable(_ textureId: Int64) {
     precondition(DispatchQueue.getSpecific(key: platformQueue) == 1 && textures[textureId] != nil)
     frames += 1
-    onFrame?()
   }
 }
 
@@ -179,14 +159,7 @@ func begin(_ textureId: Int64) {
   started = true
   retainedTexture = registry.textures[textureId]
   lateUpdate = evidence.withLock { $0.updates }
-  if scenario == "fallback" {
-    registry.onFrame = {
-      registry.onFrame = nil
-      precondition(evidence.withLock { $0.renders == 1 } && registry.frames == 1)
-      closeOutput()
-    }
-    signalFrame()
-  } else if scenario == "retained" {
+  if scenario == "retained" {
     closeOutput()
   } else if scenario == "repeat" {
     disposeOutput(completion: { completed += 1; if completed == 2 { finish() } })

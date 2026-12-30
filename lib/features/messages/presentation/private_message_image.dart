@@ -87,8 +87,7 @@ class _PrivateMessageImageState extends State<PrivateMessageImage> {
       label: widget.label,
       button: true,
       child: InkWell(
-        onTap: () =>
-            showImageViewer(context, [widget.url], 0, privateMedia: true),
+        onTap: () => showImageViewer(context, [widget.url], 0),
         child: image,
       ),
     );

@@ -1,8 +1,6 @@
 import 'dart:convert';
 
 import '../models.dart';
-import 'dynamic_lottery.dart';
-import 'official_web_target.dart';
 import 'video_access_parser.dart';
 import 'web_comment_target.dart';
 import 'web_count.dart';
@@ -29,29 +27,19 @@ ApiDynamicPost parseDynamicPost(
   final opus = _map(major['opus']);
   final desc = _map(content['desc']);
   // Web desc can be a nonempty placeholder while opus carries the body.
-  final opusSummary = _map(opus['summary']);
-  final summary = _hasReadableBody(desc) ? desc : opusSummary;
-  final otherBody = identical(summary, desc) ? opusSummary : desc;
-  var hasGoods =
-      _map(content['additional'])['type'] == 'ADDITIONAL_TYPE_GOODS' ||
-      _list(otherBody['rich_text_nodes'])
-          .take(256)
-          .any((raw) => _map(raw)['type'] == 'RICH_TEXT_NODE_TYPE_GOODS');
+  final summary = _hasReadableBody(desc) ? desc : _map(opus['summary']);
   final spans = <ApiDynamicTextSpan>[];
   var remaining = 32768;
   for (final raw in _list(summary['rich_text_nodes']).take(256)) {
     final node = _map(raw);
     final emoji = _map(node['emoji']);
-    final type = _text(node['type']);
-    if (type == 'RICH_TEXT_NODE_TYPE_GOODS') hasGoods = true;
-    var text = type == 'RICH_TEXT_NODE_TYPE_LOTTERY'
-        ? lotteryLabel(node)
-        : _text(
-            node['text'],
-            fallback: _text(node['orig_text'], fallback: _text(emoji['text'])),
-          );
+    var text = _text(
+      node['text'],
+      fallback: _text(node['orig_text'], fallback: _text(emoji['text'])),
+    );
     if (text.length > remaining) text = text.substring(0, remaining);
     remaining -= text.length;
+    final type = _text(node['type']);
     final image =
         _uri(emoji['webp_url']) ??
         _uri(emoji['gif_url']) ??
@@ -63,13 +51,13 @@ ApiDynamicPost parseDynamicPost(
       'RICH_TEXT_NODE_TYPE_AT' => ApiDynamicTextKind.mention,
       'RICH_TEXT_NODE_TYPE_TOPIC' => ApiDynamicTextKind.topic,
       'RICH_TEXT_NODE_TYPE_VIEW_PICTURE' => ApiDynamicTextKind.pictures,
-      'RICH_TEXT_NODE_TYPE_LOTTERY' => ApiDynamicTextKind.lottery,
       'RICH_TEXT_NODE_TYPE_WEB' ||
       'RICH_TEXT_NODE_TYPE_BV' ||
       'RICH_TEXT_NODE_TYPE_AV' ||
       'RICH_TEXT_NODE_TYPE_CV' ||
       'RICH_TEXT_NODE_TYPE_GOODS' ||
       'RICH_TEXT_NODE_TYPE_VOTE' ||
+      'RICH_TEXT_NODE_TYPE_LOTTERY' ||
       'RICH_TEXT_NODE_TYPE_OGV_SEASON' => ApiDynamicTextKind.link,
       _ => ApiDynamicTextKind.plain,
     };
@@ -198,11 +186,6 @@ ApiDynamicPost parseDynamicPost(
               'ADDITIONAL_TYPE_RESERVE',
             }.contains(_map(content['additional'])['type'])),
     title: _text(opus['title']),
-    hasGoods: hasGoods,
-    // A caption and an Opus summary may coexist and both can differ from
-    // the display text assembled from rich nodes.
-    descriptionText: _text(desc['text']),
-    opusSummary: _text(opusSummary['text']),
     authorName: _text(author['name']),
     authorId: _id(author['mid']),
     authorAvatarUrl: _uri(author['face']),
@@ -370,8 +353,7 @@ bool _hasReadableBody(Map<String, Object?> body) {
   return _list(body['rich_text_nodes']).take(256).any((raw) {
     final node = _map(raw);
     final emoji = _map(node['emoji']);
-    return node['type'] == 'RICH_TEXT_NODE_TYPE_LOTTERY' ||
-        _text(
+    return _text(
           node['text'],
           fallback: _text(node['orig_text'], fallback: _text(emoji['text'])),
         ).isNotEmpty ||

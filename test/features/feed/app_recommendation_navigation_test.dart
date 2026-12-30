@@ -1,14 +1,10 @@
 import 'package:bilisail/core/platform/external_links.dart';
 import 'package:bilisail/domain/recommendation_playback_context.dart';
-import 'package:bilisail/domain/recommendation_settings.dart';
 import 'package:bilisail/features/playback/application/recommendation_playback_registry.dart';
 import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/feed/domain/home_channel.dart';
 import 'package:bilisail/features/feed/presentation/feed_video_grid.dart';
-import 'package:bilisail/shared/application/recommendation_filter_provider.dart';
-import 'package:bilisail/shared/ui/card_cover_badge.dart';
 import 'package:bilisail/shared/ui/video_card.dart';
-import 'package:bilisail/shared/ui/video_card_cover.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -45,7 +41,7 @@ void main() {
                       ),
                     ],
                     channel: HomeChannel.popular,
-                    onReject: (_, _) {},
+                    onReject: (_) {},
                     onUndo: (_) {},
                   ),
                 ],
@@ -109,143 +105,10 @@ void main() {
         ProviderScope(child: MaterialApp.router(routerConfig: router)),
       );
       await tester.pumpAndSettle();
-      final badge = find.byType(CardCoverBadge);
-      if (kind == RecommendationTargetKind.live) {
-        expect(find.text('直播'), findsOneWidget);
-        final cover = find.byType(VideoCardCover);
-        expect(
-          tester.getTopLeft(badge) - tester.getTopLeft(cover),
-          const Offset(8, 8),
-        );
-      } else {
-        expect(badge, findsNothing);
-      }
       tester.widget<VideoCard>(find.byType(VideoCard)).onTap();
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, route);
       expect(find.text('正确内容'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    });
-  }
-
-  testWidgets(
-    'Story parameters stay in the epoch-bound registry, off the URL',
-    (tester) async {
-      const id = 'BV17x411w7KC';
-      const context = RecommendationPlaybackContext(
-        videoId: id,
-        sessionEpoch: 0,
-        storyCard: (
-          from: 7,
-          fromSpmid: 'tm.recommend.0.0',
-          requestFrom: 3,
-          goto: 'av',
-          storyParam: 'opaque-story-data',
-        ),
-      );
-      final registry = RecommendationPlaybackRegistry();
-      final router = GoRouter(
-        routes: [
-          GoRoute(
-            path: '/',
-            builder: (_, _) => _grid(
-              const RecommendationTarget(
-                kind: RecommendationTargetKind.video,
-                id: id,
-                story: true,
-                storyAid: '170001',
-              ),
-              attribution: context,
-            ),
-          ),
-          GoRoute(path: '/story/:id', builder: (_, _) => const Scaffold()),
-        ],
-      );
-      addTearDown(router.dispose);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            recommendationSettingsProvider.overrideWithValue(
-              RecommendationSettings(openStoryCardsInFeed: true),
-            ),
-            recommendationPlaybackRegistryProvider.overrideWithValue(registry),
-          ],
-          child: MaterialApp.router(
-            theme: ThemeData(platform: TargetPlatform.android),
-            routerConfig: router,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      tester.widget<VideoCard>(find.byType(VideoCard)).onTap();
-      await tester.pumpAndSettle();
-      final uri = router.routeInformationProvider.value.uri;
-      expect(uri.path, '/story/$id');
-      expect(uri.toString(), isNot(contains('opaque-story-data')));
-      final key = uri.queryParameters['recommendation'];
-      expect(
-        registry.resolve(key, const VideoId(id), 0)?.storyCard,
-        context.storyCard,
-      );
-      expect(registry.resolve(key, const VideoId(id), 1), isNull);
-    },
-  );
-
-  for (final (platform, enabled, opensStory) in [
-    (TargetPlatform.android, true, true),
-    (TargetPlatform.android, false, false),
-    (TargetPlatform.iOS, true, true),
-    (TargetPlatform.iOS, false, false),
-    (TargetPlatform.windows, true, false),
-  ]) {
-    testWidgets('Story card opens the expected page on $platform ($enabled)', (
-      tester,
-    ) async {
-      const id = 'BV17x411w7KC';
-      final router = GoRouter(
-        routes: [
-          GoRoute(
-            path: '/',
-            builder: (_, _) => _grid(
-              const RecommendationTarget(
-                kind: RecommendationTargetKind.video,
-                id: id,
-                story: true,
-                storyAid: '170001',
-              ),
-              cid: '123',
-            ),
-          ),
-          for (final path in ['/story/:id', '/video/:id'])
-            GoRoute(
-              path: path,
-              builder: (_, _) => const Scaffold(body: Text('视频')),
-            ),
-        ],
-      );
-      addTearDown(router.dispose);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            recommendationSettingsProvider.overrideWithValue(
-              RecommendationSettings(openStoryCardsInFeed: enabled),
-            ),
-          ],
-          child: MaterialApp.router(
-            theme: ThemeData(platform: platform),
-            routerConfig: router,
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      tester.widget<VideoCard>(find.byType(VideoCard)).onTap();
-      await tester.pumpAndSettle();
-      final uri = router.routeInformationProvider.value.uri;
-      expect(uri.path, opensStory ? '/story/$id' : '/video/$id');
-      expect(uri.queryParameters, {
-        'cid': '123',
-        if (opensStory) 'aid': '170001',
-      });
       expect(tester.takeException(), isNull);
     });
   }
@@ -281,11 +144,7 @@ void main() {
   });
 }
 
-Widget _grid(
-  RecommendationTarget target, {
-  String? cid,
-  RecommendationPlaybackContext? attribution,
-}) => Scaffold(
+Widget _grid(RecommendationTarget target) => Scaffold(
   body: CustomScrollView(
     slivers: [
       FeedVideoGrid(
@@ -296,13 +155,11 @@ Widget _grid(
             coverUrl: '',
             author: '',
             duration: Duration.zero,
-            previewCid: cid,
             recommendationTarget: target,
-            recommendationPlayback: attribution,
           ),
         ],
-        channel: HomeChannel.recommended,
-        onReject: (_, _) {},
+        channel: HomeChannel.popular,
+        onReject: (_) {},
         onUndo: (_) {},
       ),
     ],

@@ -1,8 +1,4 @@
 import '../../support/material_tooltip_finder.dart';
-import '../../support/television_test_host.dart';
-import '../../support/television_playback_host.dart';
-
-import 'package:bilisail/core/presentation/page_back_scope.dart';
 
 import '../../support/input_test_app.dart';
 import '../../support/playback_layout_session_fake.dart';
@@ -15,7 +11,6 @@ import 'dart:ui' as ui;
 import 'package:bilisail/app/theme.dart';
 import 'package:bilisail/core/platform/external_links.dart';
 import 'package:bilisail/features/video/application/video_extras_controller.dart';
-import 'package:bilisail/features/playback/domain/casting.dart';
 import 'package:bilisail/features/auth/application/auth_controller.dart';
 import 'package:bilisail/features/auth/domain/auth_repository.dart';
 import 'package:bilisail/features/video/domain/video_extras_repository.dart';
@@ -28,23 +23,18 @@ import 'package:bilisail/features/feed/domain/home_channel.dart';
 import 'package:bilisail/features/feed/domain/home_repository.dart';
 import 'package:bilisail/features/video/domain/video_actions_repository.dart';
 import 'package:bilisail/shared/ui/app_notice.dart';
-import 'package:bilisail/shared/ui/network_avatar.dart';
-import 'package:bilisail/shared/ui/user_follow_button.dart';
 import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/domain/playback_mode.dart';
-import 'package:bilisail/domain/video_continuation.dart';
 import 'package:bilisail/features/video/application/video_controller.dart';
 import 'package:bilisail/features/video/application/video_author_controller.dart';
 import 'package:bilisail/features/video/domain/video_author_repository.dart';
 import 'package:bilisail/features/video/presentation/video_author_header.dart';
-import 'package:bilisail/features/video/presentation/video_actions_bar.dart';
 import 'package:bilisail/features/video/domain/video_repository.dart';
 import 'package:bilisail/features/video/presentation/video_screen.dart';
 import 'package:bilisail/domain/user.dart';
 import 'package:bilisail/domain/responsive_layout_settings.dart';
 import 'package:bilisail/shared/ui/responsive_layout_scope.dart';
 import 'package:bilisail/features/video/presentation/video_collection_panel.dart';
-import 'package:bilisail/features/video/domain/video_queue_order.dart';
 import 'package:bilisail/features/video/domain/watch_later_queue.dart';
 import 'package:bilisail/features/video/presentation/watch_later_queue_panel.dart';
 import 'package:bilisail/features/playback/application/playback_session.dart';
@@ -64,86 +54,14 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-import '../../support/playback_info_finder.dart';
 import '../../support/video_card_fake_engine.dart';
 
 import 'package:bili_player/bili_player.dart';
 import 'package:bilisail/features/profile/application/profile_controller.dart';
 import 'package:bilisail/features/profile/domain/profile_repository.dart';
-import 'package:bilisail/features/video/application/playback_queue_controller.dart';
 import 'package:bilisail/features/video/application/watch_later_queue_registry.dart';
 
 void main() {
-  testWidgets(
-    'TV keeps the same player and disclosure state across details and Back',
-    (tester) async {
-      tester.view.physicalSize = const Size(960, 540);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      final details = ValueNotifier(false);
-      final back = PageBackController();
-      addTearDown(details.dispose);
-      addTearDown(back.dispose);
-      int created = 0, disposed = 0;
-      await tester.pumpWidget(
-        televisionPlaybackHost(
-          _relatedCardApp(
-            _RelatedCardOperations(),
-            onOpen: () {},
-            playerBuilder: (_, _, _) => _TrackedPlayer(
-              onCreate: () => created++,
-              onDispose: () => disposed++,
-            ),
-          ),
-          details: details,
-          back: back,
-        ),
-      );
-      await tester.pumpAndSettle();
-      final player = find.byType(_TrackedPlayer);
-      final retained = tester.state(player);
-      final commands = tester.widget<PlaybackPageCommands>(
-        find.byType(PlaybackPageCommands),
-      );
-      expect(commands.hasPrevious, isFalse);
-      expect(tester.getSize(player), const Size(960, 540));
-      expect(find.text('返回画面'), findsNothing);
-      details.value = true;
-      await tester.pumpAndSettle();
-      expect(tester.getSize(player).width, lessThan(960));
-      expect(Focus.of(tester.element(find.text('返回画面'))).hasFocus, isTrue);
-      await pressRemote(tester);
-      expect(details.value, isFalse);
-      details.value = true;
-      await tester.pumpAndSettle();
-      await pressRemote(tester, LogicalKeyboardKey.arrowDown);
-      expect(Focus.of(tester.element(find.text('简介'))).hasFocus, isTrue);
-      await pressRemote(tester, LogicalKeyboardKey.arrowDown);
-      expect(
-        Focus.of(tester.element(find.text('视频选集 · 2 P'))).hasFocus,
-        isTrue,
-      );
-      await pressRemote(tester, LogicalKeyboardKey.arrowUp);
-      expect(Focus.of(tester.element(find.text('展开').first)).hasFocus, isTrue);
-      await pressRemote(tester);
-      expect(find.text('测试简介'), findsOneWidget);
-      await pressRemote(tester, LogicalKeyboardKey.arrowDown);
-      expect(
-        Focus.of(tester.element(find.text('视频选集 · 2 P'))).hasFocus,
-        isTrue,
-      );
-      expect(back.goBack(), isTrue);
-      await tester.pumpAndSettle();
-      expect(find.text('测试简介'), findsNothing);
-      expect(back.goBack(), isFalse);
-      details.value = true;
-      await tester.pumpAndSettle();
-      expect(find.text('测试简介'), findsOneWidget);
-      expect(tester.state(player), same(retained));
-      expect((created, disposed), (1, 0));
-    },
-  );
-
   testWidgets(
     'closing a queue cancels pending EOF paging and ignores its result',
     (tester) async {
@@ -189,7 +107,7 @@ void main() {
                   initialCid: detail.parts.last.cid,
                   queue: queue,
                   onCloseQueue: (_) => update(() => queue = null),
-                  onOpenQueueVideo: (id, _) => opened.add(id),
+                  onOpenQueueVideo: opened.add,
                   playerBuilder: (_, _, _) => const SizedBox.expand(),
                 ),
               ),
@@ -241,7 +159,7 @@ void main() {
   );
 
   testWidgets(
-    'custom layout threshold and sidebar width update without replacing the player',
+    'custom layout threshold updates in place and retains the player',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       tester.view.physicalSize = const Size(900, 800);
@@ -294,19 +212,10 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(_TrackedPlayer)).width, 520);
-      layout.value = layout.value.copyWith(playbackSidebarWidth: 300);
-      await tester.pumpAndSettle();
-      expect(tester.getSize(find.byType(_TrackedPlayer)).width, 600);
-      await tester.tap(find.text('评论'));
-      await tester.pumpAndSettle();
-      expect(tester.takeException(), isNull);
-      await tester.tap(find.text('简介'));
-      await tester.pumpAndSettle();
       tester.view.physicalSize = const Size(899, 800);
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(_TrackedPlayer)).width, 899);
       tester.view.physicalSize = const Size(900, 800);
-      layout.value = layout.value.copyWith(playbackSidebarWidth: 380);
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(_TrackedPlayer)).width, 520);
       // A real decoded aspect ratio enables auto in the already open split.
@@ -328,25 +237,14 @@ void main() {
       );
       expect(find.text('测试简介').hitTestable(), findsOneWidget);
       expect(find.text('测试标签'), findsOneWidget);
-      layout.value = layout.value.copyWith(playbackSidebarWidth: 420);
+      await tester.tap(findMaterialTooltip('收起视频信息'));
       await tester.pumpAndSettle();
-      expect(tester.getSize(player), const Size(480, 270));
-      expect(
-        tester.getTopLeft(find.text('测试视频')).dy,
-        greaterThanOrEqualTo(270),
-      );
-      togglePlaybackInfo(tester, findPlaybackInfo('收起视频信息'));
-      await tester.pumpAndSettle();
-      expect(tester.getSize(player), const Size(900, 800));
-      togglePlaybackInfo(tester, findPlaybackInfo('展开视频信息'));
+      await tester.tap(findMaterialTooltip('展开视频信息'));
       await tester.pumpAndSettle();
       expect(extras.tagRequests, 1);
       tester
           .widget<PlaybackPageCommands>(find.byType(PlaybackPageCommands))
           .toggleDescription!();
-      await tester.pumpAndSettle();
-      expect(find.text('测试简介'), findsNothing);
-      tester.view.physicalSize = const Size(900, 1000);
       await tester.pumpAndSettle();
       expect(find.text('测试简介'), findsNothing);
       await tester.tap(find.text('展开'));
@@ -360,22 +258,10 @@ void main() {
           PlaybackSplitPage.video: PlaybackSplitStyle.right,
         },
       );
-      tester.view.physicalSize = const Size(900, 800);
       await tester.pumpAndSettle();
       expect(tester.getSize(player).height, 800);
       expect(find.text('简介'), findsOneWidget);
       expect(find.text('测试简介').hitTestable(), findsNothing);
-      layout.value = layout.value.copyWith(
-        playbackSideBySideWidth: 600,
-        playbackSidebarWidth: 420,
-      );
-      tester.view.physicalSize = const Size(600, 800);
-      await tester.pumpAndSettle();
-      expect(tester.getSize(player).width, 220);
-      tester.view.physicalSize = const Size(640, 800);
-      await tester.pumpAndSettle();
-      expect(tester.getSize(player).width, 220);
-      tester.view.physicalSize = const Size(900, 800);
       layout.value = const ResponsiveLayoutSettings.defaults();
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(_TrackedPlayer)).width, 900);
@@ -385,234 +271,6 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
-
-  testWidgets('right sidebar fits the author and follow button on one row', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(1200, 800);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
-    final layout = ValueNotifier(
-      ResponsiveLayoutSettings(playbackSidebarWidth: 300),
-    );
-    addTearDown(layout.dispose);
-    UserId? opened;
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          authControllerProvider.overrideWith(_QueueSignedInAuth.new),
-          videoRepositoryProvider.overrideWithValue(
-            const _VideoRepository(authorMid: '42', includeCollection: false),
-          ),
-          videoAuthorRepositoryProvider.overrideWithValue(_QueueAuthors()),
-          videoExtrasRepositoryProvider.overrideWithValue(_ExtrasRepository()),
-        ],
-        child: InputTestApp(
-          home: ValueListenableBuilder(
-            valueListenable: layout,
-            builder: (context, value, child) =>
-                ResponsiveLayoutScope(settings: value, child: child!),
-            child: Scaffold(
-              body: VideoScreen(
-                id: const VideoId('BV1abc123456'),
-                playerBuilder: (_, _, _) => const SizedBox.expand(),
-                onOpenUser: (user) => opened = user,
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final header = find.byType(VideoAuthorHeader);
-    final avatar = find.descendant(
-      of: header,
-      matching: find.byType(NetworkAvatar),
-    );
-    final identity = find
-        .ancestor(of: avatar, matching: find.byType(InkWell))
-        .first;
-    final follow = find.descendant(
-      of: header,
-      matching: find.byType(UserFollowButton),
-    );
-
-    expect(tester.getSize(header).width, 276);
-    expect(tester.getCenter(follow).dy, tester.getCenter(avatar).dy);
-    expect(find.text('已关注').hitTestable(), findsOneWidget);
-    await tester.tap(avatar);
-    expect(opened, const UserId('42'));
-
-    layout.value = layout.value.copyWith(playbackSidebarWidth: 380);
-    await tester.pumpAndSettle();
-    expect(tester.getRect(follow).right, tester.getRect(header).right);
-    expect(
-      tester.getRect(identity).right,
-      lessThan(tester.getRect(follow).left - 8),
-    );
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('below-player author shares a row with all six video actions', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(900, 600);
-    addTearDown(tester.view.resetPhysicalSize);
-    addTearDown(tester.view.resetDevicePixelRatio);
-    final session = PlaybackLayoutSessionFake();
-    session.snapshots.value = session.snapshots.value.copyWith(
-      videoDimensions: const VideoDimensions(9, 16),
-    );
-    addTearDown(session.dispose);
-    final extras = _ExtrasRepository();
-    var downloads = 0;
-    UserId? opened;
-    const player = ValueKey('video-area');
-    await tester.pumpWidget(
-      ProviderScope(
-        overrides: [
-          playbackSessionProvider.overrideWithValue(session),
-          authControllerProvider.overrideWith(_QueueSignedInAuth.new),
-          videoRepositoryProvider.overrideWithValue(
-            const _VideoRepository(authorMid: '42', includeCollection: false),
-          ),
-          videoAuthorRepositoryProvider.overrideWithValue(_QueueAuthors()),
-          videoExtrasRepositoryProvider.overrideWithValue(extras),
-        ],
-        child: InputTestApp(
-          home: ResponsiveLayoutScope(
-            settings: ResponsiveLayoutSettings(
-              playbackSideBySideWidth: 900,
-              playbackSplitStyles: {
-                PlaybackSplitPage.video: PlaybackSplitStyle.below,
-              },
-            ),
-            child: Scaffold(
-              body: VideoScreen(
-                id: const VideoId('BV1abc123456'),
-                onLogin: () {},
-                onOpenUser: (user) => opened = user,
-                playerBuilder: (context, _, _) {
-                  ProviderScope.containerOf(context)
-                      .read(playbackSessionProvider);
-                  return const SizedBox.expand(key: player);
-                },
-                actionsBuilder: (_, _, _) =>
-                    VideoActionsBar(onDownload: () => downloads++),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-    final author = find.byType(VideoAuthorHeader);
-    final bar = find.byType(VideoActionsBar);
-    final stats = find.text('7.1万粉丝 · 1.2万获赞');
-    void expectSingleStatsLine() {
-      final paragraph = tester.renderObject<RenderParagraph>(stats);
-      final boxes = paragraph.getBoxesForSelection(
-        TextSelection(
-          baseOffset: 0,
-          extentOffset: paragraph.text.toPlainText().length,
-        ),
-      );
-      expect(boxes.map((box) => box.top).toSet(), hasLength(1));
-      expect(paragraph.didExceedMaxLines, isFalse);
-    }
-
-    void expectActionsAtRightEdge() {
-      final download = find.widgetWithText(TextButton, '下载');
-      final summaryToggle = find.widgetWithText(TextButton, '展开');
-      expect(
-        tester.getRect(download).right,
-        tester.getRect(summaryToggle).right,
-      );
-    }
-
-    final stackedPlayerHeight = tester.getSize(find.byKey(player)).height;
-    expect(find.text('测试简介'), findsNothing);
-    expect(extras.tagRequests, 0);
-    expectSingleStatsLine();
-    expect(
-      tester.getTopLeft(bar).dy,
-      greaterThan(tester.getBottomLeft(author).dy),
-    );
-
-    expectActionsAtRightEdge();
-    for (final width in [1000.0, 1600.0]) {
-      tester.view.physicalSize = Size(width, 600);
-      await tester.pumpAndSettle();
-      final authorRect = tester.getRect(author);
-      expect(authorRect.width, inInclusiveRange(280, 320));
-      expectSingleStatsLine();
-      expect(
-        tester.getCenter(find.text('已关注')).dy,
-        closeTo(authorRect.center.dy, 1),
-      );
-      final buttons = find.descendant(
-        of: bar,
-        matching: find.byType(TextButton),
-      );
-      expect(buttons.hitTestable(), findsNWidgets(6));
-      expectActionsAtRightEdge();
-      for (var i = 0; i < 6; i++) {
-        final center = tester.getCenter(buttons.at(i));
-        expect(center.dx, greaterThan(authorRect.right));
-        expect(center.dy, closeTo(authorRect.center.dy, 1));
-      }
-      expect(
-        tester.getSize(find.byKey(player)).height - stackedPlayerHeight,
-        greaterThanOrEqualTo(40),
-      );
-    }
-    await tester.tap(find.text('UP'));
-    await tester.tap(find.text('下载'));
-    expect(opened, const UserId('42'));
-    expect(downloads, 1);
-
-    tester.view.physicalSize = const Size(1000, 600);
-    await tester.pumpAndSettle();
-    final playerSize = tester.getSize(find.byKey(player));
-    final compactHeight = 600 - playerSize.height;
-    final landscapeHeight = playerSize.width * 9 / 16;
-    session.snapshots.value = session.snapshots.value.copyWith(
-      videoDimensions: const VideoDimensions(16, 9),
-    );
-    tester.view.physicalSize = Size(1000, landscapeHeight + compactHeight + 12);
-    await tester.pumpAndSettle();
-    expect(find.text('展开'), findsOneWidget);
-    expect(find.text('测试简介'), findsNothing);
-    expect(extras.tagRequests, 0);
-    tester.view.physicalSize = Size(1000, landscapeHeight + compactHeight + 80);
-    await tester.pumpAndSettle();
-    expect(find.text('测试简介').hitTestable(), findsOneWidget);
-    expect(extras.tagRequests, 1);
-    expect(
-      tester.getSize(find.byKey(player)).height,
-      closeTo(landscapeHeight, 1),
-    );
-
-    tester
-        .widget<PlaybackPageCommands>(find.byType(PlaybackPageCommands))
-        .toggleDescription!();
-    tester.view.physicalSize = const Size(1000, 800);
-    tester.platformDispatcher.textScaleFactorTestValue = 2;
-    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
-    await tester.pumpAndSettle();
-    expectSingleStatsLine();
-    expectActionsAtRightEdge();
-    expect(
-      tester.getTopLeft(bar).dy,
-      greaterThan(tester.getBottomLeft(author).dy),
-    );
-    await tester.ensureVisible(find.text('下载'));
-    await tester.tap(find.text('下载'));
-    expect(downloads, 2);
-    expect(tester.takeException(), isNull);
-  });
 
   testWidgets('sidebar toggles reuse player and information builders', (
     tester,
@@ -658,10 +316,10 @@ void main() {
     final player = tester.state(find.byType(_TrackedPlayer));
     final builds = (playerBuilds, actionBuilds, menuBuilds);
     for (var i = 0; i < 3; i++) {
-      togglePlaybackInfo(tester, findPlaybackInfo('收起视频信息'));
+      await tester.tap(findMaterialTooltip('收起视频信息'));
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(_TrackedPlayer)).width, 1100);
-      togglePlaybackInfo(tester, findPlaybackInfo('展开视频信息'));
+      await tester.tap(findMaterialTooltip('展开视频信息'));
       await tester.pumpAndSettle();
       expect(tester.getSize(find.byType(_TrackedPlayer)).width, 720);
     }
@@ -847,19 +505,17 @@ void main() {
     );
   }
 
-  for (final (width, complete, folderId, changeOrder) in [
-    (360.0, true, '42', true),
+  for (final (width, complete, folderId) in [
     for (final folderId in [null, '42', 'home:42'])
       for (final width in [360.0, 1200.0])
-        for (final complete in [false, true])
-          (width, complete, folderId, false),
+        for (final complete in [false, true]) (width, complete, folderId),
   ]) {
     testWidgets(
       '${folderId == null
           ? 'UP'
           : folderId == 'home:42'
           ? 'My favorite'
-          : 'favorite'} playlist loads the next page at EOF once and retains player at $width continuous=$complete changeOrder=$changeOrder',
+          : 'favorite'} playlist loads the next page at EOF once and retains player at $width continuous=$complete',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(width, 800);
@@ -932,7 +588,7 @@ void main() {
                   id: current,
                   queue: queue,
                   initialCid: detail.parts.last.cid,
-                  onOpenQueueVideo: (id, _) => opened.add(id),
+                  onOpenQueueVideo: opened.add,
                   playerBuilder: (context, _, _) {
                     commands = PlaybackPageCommands.maybeOf(context);
                     return _TrackedPlayer(
@@ -964,7 +620,6 @@ void main() {
         }
         await tester.pump();
         expect(repository.reads, 1);
-        if (changeOrder) session.playbackModeRevision++;
         repository.pending.complete(
           ProfilePage(
             items: [
@@ -986,10 +641,10 @@ void main() {
         );
         await tester.pump();
         await tester.pumpAndSettle();
-        expect(opened, complete && !changeOrder ? [next] : isEmpty);
+        expect(opened, complete ? [next] : isEmpty);
         expect(
           session.advances,
-          complete && !changeOrder ? [(id: next, completed: true)] : isEmpty,
+          complete ? [(id: next, completed: true)] : isEmpty,
         );
         final panel = tester.widget<WatchLaterQueuePanel>(
           find.byType(WatchLaterQueuePanel),
@@ -1156,8 +811,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        if (findPlaybackInfo('展开视频信息').evaluate().isNotEmpty) {
-          togglePlaybackInfo(tester, findPlaybackInfo('展开视频信息'));
+        if (findMaterialTooltip('展开视频信息').evaluate().isNotEmpty) {
+          await tester.tap(findMaterialTooltip('展开视频信息'));
           await tester.pumpAndSettle();
         }
         final player = tester.state(find.byType(_TrackedPlayer));
@@ -1303,14 +958,13 @@ void main() {
     });
   }
 
-  testWidgets('video title, BV ID, and expanded description support copying', (
+  testWidgets('video title and expanded description support drag copy', (
     tester,
   ) async {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(1100, 800);
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
-    const id = VideoId('BV1abc123456');
     var created = 0;
     await tester.pumpWidget(
       ProviderScope(
@@ -1323,7 +977,7 @@ void main() {
           theme: BiliTheme.light().copyWith(platform: TargetPlatform.windows),
           home: Scaffold(
             body: VideoScreen(
-              id: id,
+              id: const VideoId('BV1abc123456'),
               playerBuilder: (_, _, _) =>
                   _TrackedPlayer(onCreate: () => created++, onDispose: () {}),
             ),
@@ -1335,10 +989,7 @@ void main() {
     expect(await selectAndCopyText(tester, find.text('测试视频')), '测试视频');
     await tester.tap(find.text('展开'));
     await tester.pumpAndSettle();
-    final bvid = find.text(id.value);
-    expect(await selectAndCopyText(tester, bvid), id.value);
     expect(await selectAndCopyText(tester, find.text('测试简介')), '测试简介');
-    expect(await selectAndCopyText(tester, bvid, touch: true), id.value);
     await tester.tap(find.text('收起'));
     await tester.pumpAndSettle();
     expect(find.text('测试简介'), findsNothing);
@@ -1484,222 +1135,6 @@ void main() {
     });
   }
 
-  test('watch-later additions are newest first and session scoped', () {
-    var epoch = 7;
-    final registry = WatchLaterQueueRegistry();
-    final container = ProviderContainer(
-      overrides: [
-        watchLaterQueueRegistryProvider.overrideWithValue(registry),
-        homeRepositoryProvider.overrideWithValue(_QueueHomeRepository()),
-        sessionEpochProvider.overrideWithValue(() => epoch),
-      ],
-    );
-    addTearDown(container.dispose);
-    VideoSummary video(int index) => VideoSummary(
-      id: VideoId('BV${index}abc123456'),
-      title: '视频 $index',
-      coverUrl: '',
-      author: '',
-      duration: Duration.zero,
-    );
-    final current = video(1);
-    final queue = registry.capture(
-      scope: 'user:7',
-      sessionEpoch: epoch,
-      items: [WatchLaterQueueItem(video: current)],
-    )!;
-    final provider = playbackQueueProvider(queue.id);
-    final controller = container.read(provider.notifier);
-    controller.onWatchLaterAdded(current.id, video(2));
-    final shuffled = VideoQueueSequence.shuffled(
-      container.read(provider).queue!,
-      current.id,
-    );
-    controller.onWatchLaterAdded(current.id, video(3));
-    final updated = container.read(provider).queue!;
-    expect(updated.items.map((item) => item.video.id), [
-      video(3).id,
-      video(2).id,
-      current.id,
-    ]);
-    expect(
-      VideoQueueSequence.reversed.items(updated).map((item) => item.video.id),
-      [current.id, video(2).id, video(3).id],
-    );
-    expect(shuffled.items(updated).map((item) => item.video.id), [
-      current.id,
-      video(2).id,
-      video(3).id,
-    ]);
-    controller.onWatchLaterAdded(current.id, video(3));
-    expect(container.read(provider).queue, same(updated));
-    // A removed row can still exist in the snapshot when it is added again.
-    controller.onWatchLaterAdded(current.id, video(2));
-    final restored = container.read(provider).queue!;
-    expect(restored.items.map((item) => item.video.id), [
-      video(2).id,
-      video(3).id,
-      current.id,
-    ]);
-    epoch++;
-    controller.onWatchLaterAdded(current.id, video(4));
-    expect(container.read(provider).queue, same(restored));
-    expect(registry.peek(queue.id), same(restored));
-  });
-
-  for (final (width, reversed) in [
-    for (final width in [1100.0, 390.0])
-      for (final reversed in [false, true]) (width, reversed),
-  ]) {
-    testWidgets(
-      'adding a related card respects queue order at $width reversed=$reversed',
-      (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(width, 850);
-        addTearDown(tester.view.reset);
-        const current = VideoId('BV1abc123456');
-        const related = VideoSummary(
-          id: VideoId('BV1xyz123456'),
-          aid: '9007199254740997',
-          title: '相关推荐视频',
-          coverUrl: '',
-          author: '推荐UP',
-          duration: Duration(minutes: 2),
-        );
-        const videos = _VideoRepository(includeCollection: false);
-        final detail = await videos.loadDetail(
-          current,
-          cancellation: RequestCancellation(),
-        );
-        final session = _ProfilePagingSession(detail);
-        addTearDown(session.snapshots.dispose);
-        final registry = WatchLaterQueueRegistry();
-        final queue = registry.capture(
-          scope: 'user:7',
-          sessionEpoch: 0,
-          items: [WatchLaterQueueItem(video: detail.summary)],
-        )!;
-        final operations = _RelatedQueueOperations();
-        final opened = <VideoId>[];
-        var created = 0;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              watchLaterQueueRegistryProvider.overrideWithValue(registry),
-              playbackSessionProvider.overrideWithValue(session),
-              homeRepositoryProvider.overrideWithValue(_QueueHomeRepository()),
-              authControllerProvider.overrideWith(_GuestAuthController.new),
-              videoRepositoryProvider.overrideWithValue(videos),
-              videoExtrasRepositoryProvider.overrideWithValue(
-                _ExtrasRepository(related: [related]),
-              ),
-            ],
-            child: InputTestApp(
-              home: Scaffold(
-                body: VideoCardInteractionScope(
-                  interactions: operations,
-                  hoverPlaybackEnabled: false,
-                  onNotice: (_, _) {},
-                  child: VideoScreen(
-                    id: current,
-                    initialCid: '2',
-                    queue: queue,
-                    onOpenQueueVideo: (id, _) => opened.add(id),
-                    playerBuilder: (_, _, _) => _TrackedPlayer(
-                      onCreate: () => created++,
-                      onDispose: () {},
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        PlaybackPageCommands commands() => tester.widget<PlaybackPageCommands>(
-          find.byType(PlaybackPageCommands),
-        );
-        if (reversed) {
-          await tester.tap(findMaterialTooltip('倒序播放'));
-          await tester.pumpAndSettle();
-        }
-        final cast = commands().castingEpisodes!;
-        expect(commands().hasNext, isFalse);
-        await tester.tap(find.text('稍后再看'));
-        await tester.pumpAndSettle();
-        final title = find.text(related.title);
-        await tester.ensureVisible(title);
-        await tester.pumpAndSettle();
-        if (width < 600) {
-          await tester.longPress(title);
-          await tester.pumpAndSettle();
-          await tester.tap(find.widgetWithText(ListTile, '稍后再看'));
-        } else {
-          final mouse = await tester.createGesture(
-            kind: PointerDeviceKind.mouse,
-          );
-          await mouse.addPointer(location: const Offset(100, 100));
-          addTearDown(mouse.removePointer);
-          await mouse.moveTo(tester.getCenter(title));
-          await tester.pump();
-          await tester.tap(
-            find.byKey(const ValueKey('video-card-watch-later')),
-          );
-          await mouse.moveTo(const Offset(100, 100));
-        }
-        await tester.pump();
-        expect(operations.writtenIds, [related.id]);
-        expect(registry.peek(queue.id), same(queue));
-        operations.result.complete(WatchLaterResult.added);
-        await tester.pumpAndSettle();
-        expect(opened, isEmpty);
-        expect(session.advances, isEmpty);
-        expect(created, 1);
-        expect(commands().hasNext, reversed);
-        final updated = registry.resolve(
-          queue.id,
-          scope: queue.scope,
-          sessionEpoch: 0,
-        )!;
-        expect(updated.items.map((item) => item.video.id), [
-          related.id,
-          current,
-        ]);
-        expect(updated.items.first.aid, related.aid);
-        final next = await cast.next(
-          CastMediaRequest(bvid: current.value, cid: '2', quality: 80),
-          mode: PlaybackMode.continuous,
-          continuousPlayback: true,
-          videoContinuation: const VideoContinuation.defaults(),
-          isCurrent: () => true,
-        );
-        expect(next?.request.bvid, reversed ? related.id.value : null);
-        await tester.tap(find.text('稍后再看'));
-        await tester.pumpAndSettle();
-        double rowTop(VideoId id) => tester
-            .getTopLeft(find.byKey(ValueKey('watch-later-queue-${id.value}')))
-            .dy;
-        final currentTop = rowTop(current);
-        expect(
-          rowTop(related.id),
-          reversed ? greaterThan(currentTop) : lessThan(currentTop),
-        );
-        if (!reversed) {
-          await commands().onCompleted?.call();
-          expect(opened, isEmpty);
-          await tester.tap(findMaterialTooltip('倒序播放'));
-          await tester.pumpAndSettle();
-          expect(rowTop(related.id), greaterThan(rowTop(current)));
-          expect(commands().hasNext, isTrue);
-        }
-        await commands().onCompleted?.call();
-        expect(opened, [related.id]);
-        expect(session.advances.single.completed, isTrue);
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
-
   testWidgets('watch-later queue occupies sidebar and folds above intro', (
     tester,
   ) async {
@@ -1768,7 +1203,7 @@ void main() {
                     queue: queue,
                     playerBuilder: (_, _, _) =>
                         const ColoredBox(color: Colors.black),
-                    onOpenQueueVideo: (_, _) {},
+                    onOpenQueueVideo: (_) {},
                   ),
                 ),
               ),
@@ -1777,7 +1212,10 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(findPlaybackInfo('收起视频信息'), findsOneWidget);
+      expect(
+        findMaterialTooltip('收起视频信息'),
+        width >= 1000 ? findsOneWidget : findsNothing,
+      );
       if (folded) {
         await tester.tap(find.text('稍后再看'));
         await tester.pumpAndSettle();
@@ -1863,7 +1301,7 @@ void main() {
               body: VideoScreen(
                 id: const VideoId('BV1abc123456'),
                 queue: queue,
-                onOpenQueueVideo: (id, _) => opened.add(id),
+                onOpenQueueVideo: opened.add,
                 playerBuilder: (_, _, _) =>
                     _TrackedPlayer(onCreate: () => created++, onDispose: () {}),
               ),
@@ -1976,7 +1414,7 @@ void main() {
                 body: VideoScreen(
                   id: const VideoId('BV1abc123456'),
                   queue: queue,
-                  onOpenQueueVideo: (id, _) => opened.add(id),
+                  onOpenQueueVideo: opened.add,
                   playerBuilder: (_, _, _) => _TrackedPlayer(
                     onCreate: () => created++,
                     onDispose: () => disposed++,
@@ -2058,14 +1496,8 @@ void main() {
           );
           if (outcome == 'uncertain') {
             await tester.tap(targetDelete);
-            await tester.pump();
-            expect(home.writes, hasLength(2));
-            expect(tester.widget<TextButton>(targetDelete).onPressed, isNull);
-            home.writes.last.complete();
             await tester.pumpAndSettle();
-            expect(targetRow, findsNothing);
-            expect(tester.state(find.byType(_TrackedPlayer)), same(player));
-            expect(opened, isEmpty);
+            expect(home.writes, hasLength(1));
           }
         } else {
           expect(find.text('已从稍后再看删除'), findsNothing);
@@ -2138,7 +1570,10 @@ void main() {
         expect(find.widgetWithText(ActionChip, tag), findsNothing);
         tester.view.physicalSize = Size(width >= 1000 ? 360 : 1100, 800);
         await tester.pumpAndSettle();
-        expect(findPlaybackInfo('收起视频信息'), findsOneWidget);
+        expect(
+          findMaterialTooltip('收起视频信息'),
+          width >= 1000 ? findsNothing : findsOneWidget,
+        );
         expect(find.text('测试简介'), findsNothing);
         expect(find.text('标签'), findsNothing);
         await tester.tap(find.text('展开'));
@@ -2349,8 +1784,6 @@ void main() {
           await tester.pumpAndSettle();
           expect(container.exists(videoTagsProvider(id)), isFalse);
           final description = find.text('测试简介');
-          final bvid = find.text(id.value);
-          expect(bvid, findsNothing);
           final transition = find
               .ancestor(of: description, matching: find.byType(SizeTransition))
               .first;
@@ -2368,10 +1801,6 @@ void main() {
             reducedMotion ? expandedHeight : lessThan(expandedHeight),
           );
           expect(playerBuilds, builds);
-          expect(
-            find.descendant(of: transition, matching: bvid),
-            findsOneWidget,
-          );
           expect(find.widgetWithText(ActionChip, 'Flutter'), findsOneWidget);
 
           await tester.tap(find.text('收起'));
@@ -2409,7 +1838,6 @@ void main() {
           }
           await tester.pumpAndSettle();
           expect(description, findsNothing);
-          expect(bvid, findsNothing);
           expect(find.widgetWithText(ActionChip, 'Flutter'), findsNothing);
           expect(container.exists(videoTagsProvider(id)), isTrue);
           expect(created, 1);
@@ -2518,7 +1946,10 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('简介'), findsOneWidget);
         expect(find.text('评论'), findsOneWidget);
-        expect(findPlaybackInfo('收起视频信息'), findsOneWidget);
+        expect(
+          findMaterialTooltip('收起视频信息'),
+          initialSize.width >= 1000 ? findsOneWidget : findsNothing,
+        );
         expect(
           tester.getSize(find.byType(_TrackedPlayer)).height,
           initialSize.width >= 1000
@@ -2531,7 +1962,10 @@ void main() {
           tester.view.physicalSize = Size(width, 660);
           await tester.pumpAndSettle();
           expect(find.text('暂无评论信息'), findsOneWidget);
-          expect(findPlaybackInfo('收起视频信息'), findsOneWidget);
+          expect(
+            findMaterialTooltip('收起视频信息'),
+            width >= 1000 ? findsOneWidget : findsNothing,
+          );
           expect(
             tester.getSize(find.byType(_TrackedPlayer)).height,
             width >= 1000 ? 660 : width * 9 / 16,
@@ -2539,7 +1973,7 @@ void main() {
         }
         tester.view.physicalSize = const Size(1000, 660);
         await tester.pumpAndSettle();
-        togglePlaybackInfo(tester, findPlaybackInfo('收起视频信息'));
+        await tester.tap(findMaterialTooltip('收起视频信息'));
         await tester.pumpAndSettle();
         expect(
           tester.getSize(find.byType(_TrackedPlayer)),
@@ -2549,7 +1983,10 @@ void main() {
           tester.view.physicalSize = Size(width, 660);
           await tester.pumpAndSettle();
           expect(find.text('评论'), findsNothing);
-          expect(findPlaybackInfo('展开视频信息'), findsOneWidget);
+          expect(
+            findMaterialTooltip('展开视频信息'),
+            width >= 1000 ? findsOneWidget : findsNothing,
+          );
           expect(tester.getSize(find.byType(_TrackedPlayer)), Size(width, 660));
         }
         final commands = tester.widget<PlaybackPageCommands>(
@@ -2558,7 +1995,7 @@ void main() {
         commands.toggleInfo();
         await tester.pumpAndSettle();
         expect(find.text('暂无评论信息'), findsOneWidget);
-        expect(findPlaybackInfo('收起视频信息'), findsOneWidget);
+        expect(findMaterialTooltip('收起视频信息'), findsNothing);
         expect(tester.getSize(find.byType(_TrackedPlayer)).height, 270);
         expect(created, 1);
         expect(disposed, 0);
@@ -2713,43 +2150,6 @@ void main() {
     expect(created, 1);
     expect(tester.takeException(), isNull);
   });
-  testWidgets(
-    'related videos scroll behind the gesture area and clear it at the end',
-    (tester) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.padding = tester.view.viewPadding = const FakeViewPadding(
-        bottom: 34,
-      );
-      addTearDown(tester.view.reset);
-      final operations = _RelatedCardOperations();
-      addTearDown(() => unawaited(operations.previews.close()));
-      await tester.pumpWidget(
-        _relatedCardApp(
-          operations,
-          extras: _ExtrasRepository(related: _manyRelated()),
-          onOpen: () {},
-        ),
-      );
-      await tester.pumpAndSettle();
-      final scroll = _introScrollable();
-      expect(tester.getRect(scroll).bottom, 844);
-      await tester.scrollUntilVisible(
-        find.text('推荐视频 39'),
-        500,
-        scrollable: scroll,
-      );
-      await tester.drag(scroll, const Offset(0, -200));
-      await tester.pumpAndSettle();
-      final last = find.byType(HorizontalVideoCard).last;
-      expect(tester.getRect(last).bottom, closeTo(844 - 34 - 12 - 10, .01));
-      expect(last.hitTestable(), findsOneWidget);
-    },
-    variant: const TargetPlatformVariant({
-      TargetPlatform.android,
-      TargetPlatform.iOS,
-    }),
-  );
   for (final size in [const Size(1100, 800), const Size(480, 800)]) {
     testWidgets('related videos build lazily and retain player at $size', (
       tester,
@@ -3313,7 +2713,7 @@ void main() {
     await tester.tap(find.text('简介'));
     await tester.pumpAndSettle();
     await hoverRelated();
-    togglePlaybackInfo(tester, findPlaybackInfo('收起视频信息'));
+    await tester.tap(findMaterialTooltip('收起视频信息'));
     await tester.pump();
     expect(operations.token?.isCancelled, true);
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
@@ -3483,11 +2883,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(created, 1);
     final infoElement = tester.element(find.byType(Material).first);
-    togglePlaybackInfo(tester, findPlaybackInfo('收起视频信息'));
+    await tester.tap(findMaterialTooltip('收起视频信息'));
     await tester.pumpAndSettle();
     expect(created, 1);
     expect(disposed, 0);
-    togglePlaybackInfo(tester, findPlaybackInfo('展开视频信息'));
+    await tester.tap(findMaterialTooltip('展开视频信息'));
     await tester.pumpAndSettle();
     expect(created, 1);
     expect(disposed, 0);
@@ -3609,27 +3009,8 @@ final class _RelatedCardOperations implements VideoCardOperations {
 
   @override
   bool isAdded(VideoId id) => writtenIds.contains(id);
-}
-
-final class _RelatedQueueOperations extends _RelatedCardOperations
-    implements VideoCardWatchLaterToggle {
-  final result = Completer<WatchLaterResult>();
-
   @override
-  Stream<VideoId> get watchLaterChanges => const Stream.empty();
-  @override
-  bool isWatchLaterBusy(VideoId id) => false;
-  @override
-  Future<bool> refreshWatchLater() async => true;
-  @override
-  Future<WatchLaterResult> addWatchLater(VideoId id) {
-    writtenIds.add(id);
-    return result.future;
-  }
-
-  @override
-  Future<WatchLaterResult> removeWatchLater(VideoId id) =>
-      throw UnimplementedError();
+  bool isUncertain(VideoId id) => false;
 }
 
 final class _ProfilePagingRepository extends Fake implements ProfileRepository {
@@ -3705,10 +3086,6 @@ final class _ProfilePagingSession extends Fake
     implements PlaybackSession {
   _ProfilePagingSession(this.detail);
   @override
-  bool get isResolving => false;
-  @override
-  String? get error => null;
-  @override
   bool get audioOnly => false;
   @override
   final VideoDetail detail;
@@ -3725,11 +3102,7 @@ final class _ProfilePagingSession extends Fake
   @override
   PlaybackMode get playbackMode => PlaybackMode.continuous;
   @override
-  VideoContinuation get videoContinuation => const VideoContinuation.defaults();
-  @override
-  bool get canContinueVideo => true;
-  @override
-  int playbackModeRevision = 0;
+  int get playbackModeRevision => 0;
   @override
   final snapshots = ValueNotifier(
     const PlaybackSnapshot(phase: PlaybackPhase.ended, generation: 1),
@@ -3744,7 +3117,6 @@ final class _ProfilePagingSession extends Fake
     required VideoId nextId,
     String? nextCid,
     bool completed = false,
-    bool useAutoPlay = false,
   }) {
     advances.add((id: nextId, completed: completed));
     return true;

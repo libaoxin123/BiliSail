@@ -1,5 +1,3 @@
-import '../../../domain/app_client_kind.dart';
-
 /// Internal data-port credentials; UI consumes AuthState summaries instead.
 final class AppSessionCredentials {
   const AppSessionCredentials({
@@ -7,14 +5,10 @@ final class AppSessionCredentials {
     required this.accessToken,
     required this.expiresAt,
     required this.buvid,
-    this.clientKind,
     this.refreshToken,
     this.invalid = false,
   });
   final String mid, accessToken, buvid;
-
-  /// Null for credentials saved before the login client was recorded.
-  final AppClientKind? clientKind;
   final String? refreshToken;
   final DateTime expiresAt;
   final bool invalid;

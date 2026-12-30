@@ -13,7 +13,7 @@ PlaybackMedia selectDashMedia(
   required int quality,
   required VideoCodecPreference preferredCodec,
   required Map<String, String> headers,
-  MediaCdnPolicy cdnPreference = MediaCdnPreference.automatic,
+  MediaCdnPreference cdnPreference = MediaCdnPreference.automatic,
   bool videoOnly = false,
   AudioQualityPreference audioQuality = AudioQualityPreference.aac192,
 }) {
@@ -74,9 +74,8 @@ PlaybackMedia selectDashMedia(
         );
     return codecOrder != 0 ? codecOrder : b.bandwidth.compareTo(a.bandwidth);
   });
-  PlaybackTrack map(ApiMediaTrack track) => PlaybackTrack.online(
-    urls: [track.url, ...track.backupUrls],
-    preference: cdnPreference.forMedia(isDrm: info.isDrm),
+  PlaybackTrack map(ApiMediaTrack track) => PlaybackTrack(
+    urls: orderMediaCdnUrls([track.url, ...track.backupUrls], cdnPreference),
     codec: track.codecs,
     bandwidth: track.bandwidth,
   );

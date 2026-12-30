@@ -12,31 +12,6 @@
 
 2026-11-05 视频列表增加联合投稿的 BVID 跨页合并和主投稿优先，保留所选动态的完整互动身份；“动态·全部”和转发仍保留独立记录。接口对照、规则及验证见[联合投稿视频动态去重](coauthored-video-dynamics-2026-11-05.md)。
 
-## 评论与动态过滤
-
-在「设置 → 推荐与过滤 → 评论与动态过滤」中分别编辑两组关键词、开关两项带货屏蔽。沿用推荐过滤的[关键词匹配](../../lib/domain/keyword_index.dart)和编辑框，每行一个普通文本关键词，忽略大小写，每组最多 256 个，每个最多 64 个字符。清空词表不会改变带货开关。设置快照 98 新增 `commentFilter` 和 `dynamicFilter`，旧版缺失字段时词表为空、带货屏蔽关闭。
-
-- [共享评论区](../../lib/shared/ui/comments_panel.dart)按正文筛选置顶、普通评论、回复预览和楼中楼。Web 评论根据 `content.jump_url` 的商品标记或 `https://gaoneng.bilibili.com/tetris` 链接识别带货。普通短链不额外展开，未提供商品标记的推广可能漏过。
-- [动态列表](../../lib/shared/ui/sliver_dynamic_post_list.dart)和视频动态网格检查正文、图文摘要、标题及转发的原动态。商品附件和正文中的商品节点都计入带货。首页、空间、话题页遵循同一规则，直接打开动态详情仍可阅读。
-- 保存成功后本地重筛已加载内容，保留服务端计数、分页游标和原有容量限制。连续三页新增内容都被过滤时暂停自动翻页，可点「加载更多」继续。恢复推荐流默认设置不会清空评论和动态的过滤规则。
-
-只读对照 PiliPlus 2.2.1（`217fb54f`）的 `lib/grpc/reply.dart` 和 `lib/models/dynamics/result.dart`。本项目继续使用 Web 评论接口，未新增请求或依赖。离线测试覆盖[评论与回复](../../test/shared/ui/comments_auto_pagination_test.dart)、[动态列表与网格](../../test/features/feed/dynamic_filter_test.dart)及[设置交互](../../test/features/settings/content_filter_settings_test.dart)。未用真实账号或实机验证线上商品标记。
-
-## 动态抽奖
-
-2026-12-24。首页动态、空间、话题、详情和图文阅读器共用抽奖窗口。
-
-- 正文的 `RICH_TEXT_NODE_TYPE_LOTTERY` 使用所属动态或图文作品的十进制 ID 打开抽奖详情。转发中的抽奖属于原动态。服务端提供的 `orig_text` 优先显示，缺少文案时显示「互动抽奖」。
-- 预约卡片的 `desc3` 和充电抽奖的 `desc` 各自保留奖品和链接。点击奖品不会预约或取消预约。充电卡片保留提示、卡片目标和按钮目标，按钮没有跳转地址时只显示状态。
-- 抽奖条件、时间、奖品和开奖结果由哔哩哔哩官方页面提供。普通抽奖能匹配到允许转发的动态时，「转发原动态」打开已有编辑框。只有确认发送后才调用转发接口。是否满足抽奖条件以官方页面为准。
-- [应用内网页](../../lib/core/platform/bilibili_webview.dart)通过 HTTPS GET 加载 `www.bilibili.com/h5/lottery/result`。正文使用 `business_id`，附件保留服务端的业务类型和抽奖标识。首跳验证结果页路径及数字标识，后续导航限同站 `/h5/lottery/`。沿用临时隔离会话和根域 Web Cookie 白名单，账号切换时关闭窗口。首屏加载超时为 30 秒，失败后可手动选择在浏览器打开，外跳不传应用凭据。客户端不签名、不分页、不自动重发，不注入脚本或代替用户操作网页。
-
-只读对照 [PiliPlus c9e6c2f7](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/c9e6c2f78fb11f5ecad8533881e39d192595a312/lib) 的 `pages/dynamics/widgets/{rich_node_panel,additional_panel}.dart`、`pages/article/widgets/opus_content.dart` 和 `models/dynamics/result.dart`，并核对其依赖覆盖及锁文件和[官方结果页路由](https://s1.hdslb.com/bfs/static/2233-monorepo/lottery-h5/static/js/index.f1e883bb.js)。按本项目主题和共享交互独立实现，未复制参考仓库源码或资源，未增加运行依赖。
-
-验证使用 Flutter 3.50.2 和 Dart 3.14.2。[抽奖组件测试](../../test/features/dynamic/dynamic_lottery_test.dart)覆盖点击隔离、转发确认、会话切换、网页加载失败与大字号布局。[动态解析测试](../../packages/bili_api/test/dynamic_content_test.dart)和[专栏解析测试](../../packages/bili_api/test/article_client_test.dart)覆盖长 ID、占位链接和嵌套内容。另用项目字体和明暗主题渲染样例卡片并检查排版。
-
-Linux 下 `tool/check.ps1 -SkipPub` 通过，根应用和四包共 8,958 项测试通过，37 项因平台或原生环境限制跳过，其中包括未配置 `BILI_MUX_LIBRARY` 的 14 项封装测试。另有 7 项 iOS 工具测试因缺少 Swift 编译器跳过。未在实机上用真实账号验证网页、参与或领奖。
-
 ## 交互与状态
 
 在 iOS 上，动态详情弹窗内可使用侧滑返回。打开楼中楼时，首次返回回到一级评论，下一次返回关闭弹窗。图文动态在窄屏专栏阅读器里还会先从评论列表回到正文。

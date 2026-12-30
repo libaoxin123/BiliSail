@@ -7,14 +7,12 @@ class PlaybackWindowChrome extends StatelessWidget {
   const PlaybackWindowChrome({
     super.key,
     required this.window,
-    this.title = '哔帆 · 播放',
     required this.onBack,
     required this.onHome,
     required this.onClose,
   });
 
   final WindowService window;
-  final String title;
   final VoidCallback onBack;
   final VoidCallback onHome;
   final VoidCallback onClose;
@@ -51,10 +49,10 @@ class PlaybackWindowChrome extends StatelessWidget {
             behavior: HitTestBehavior.opaque,
             onPanStart: (_) => window.startDraggingPlaybackWindow(),
             onDoubleTap: window.togglePlaybackWindowMaximized,
-            child: Align(
+            child: const Align(
               alignment: Alignment.centerLeft,
               child: Text(
-                title,
+                '哔帆 · 播放',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
                 style: desktopCaptionTextStyle,

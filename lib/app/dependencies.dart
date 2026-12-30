@@ -1,31 +1,22 @@
 import '../features/downloads/data/android_public_download_storage.dart';
 import '../features/downloads/data/ios_download_photos_exporter.dart';
-import '../features/downloads/data/ios_download_storage.dart';
 import 'video_card_watch_later.dart';
 
 import 'dart:async';
 
 import '../core/platform/app_request_device.dart';
-import '../core/platform/casting_support.dart';
 import '../core/platform/live_network.dart';
-import '../core/platform/mobile_playback_network.dart';
-import '../core/platform/bilibili_webview.dart';
-import '../core/platform/playback_network.dart';
-import '../features/playback/application/vod_route_health.dart';
-import '../core/platform/playback_audio_focus.dart';
 
 import 'dart:io';
 
 import 'package:bili_api/bili_api.dart';
 import 'package:bili_player/bili_player.dart';
-import 'package:flutter/foundation.dart' show defaultTargetPlatform;
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:path/path.dart' as path;
 import 'package:path_provider/path_provider.dart';
 
 import '../core/network/api_requests.dart';
-import '../core/network/app_client_profile.dart';
 import '../core/network/web_device_store.dart';
 import '../domain/media_cdn.dart';
 import '../domain/audio_quality.dart';
@@ -40,9 +31,6 @@ import '../core/platform/audio_service_media_controls.dart';
 import '../core/platform/system_media_controls.dart';
 import '../core/platform/detached_playback_window.dart';
 import '../core/platform/file_access_service.dart';
-import '../core/platform/app_update_platform.dart';
-import '../features/settings/application/update_download_controller.dart';
-import '../features/settings/data/update_files.dart';
 import '../features/comments/application/comment_image_saver.dart';
 import '../features/comments/data/comment_image_file.dart';
 import '../features/comments/data/comment_image_picker.dart';
@@ -56,7 +44,6 @@ import '../features/downloads/data/native_download_muxer.dart';
 import '../features/downloads/data/http_download_transfer.dart';
 import '../features/downloads/data/mobile_download_execution.dart';
 import '../features/playback/data/offline_playback_repository.dart';
-import '../features/video/application/featured_video_preparation.dart';
 import '../core/platform/external_links.dart';
 import '../core/platform/system_font_catalog.dart';
 import '../core/storage/app_database.dart';
@@ -75,9 +62,6 @@ import '../features/messages/data/api_message_repository.dart';
 import '../features/image_viewer/application/image_viewer_controller.dart';
 import '../features/image_viewer/data/network_original_image_repository.dart';
 import '../core/platform/image_export_service.dart';
-import '../core/platform/player_battery.dart';
-import '../features/playback/application/player_device_status.dart';
-import '../features/playback/application/player_screenshot.dart';
 import '../features/auth/data/session_repository.dart';
 import '../features/profile/application/profile_controller.dart';
 import '../features/profile/data/api_profile_repository.dart';
@@ -99,7 +83,6 @@ import '../features/video/application/interactive_video_controller.dart';
 import '../features/video/application/video_card_controller.dart';
 import '../features/video/application/video_card_preview_playback.dart';
 import '../features/video/application/video_actions_controller.dart';
-import '../features/video/application/video_share_controller.dart';
 import '../features/video/data/api_video_actions_repository.dart';
 import '../features/video/application/video_author_controller.dart';
 import '../features/video/data/api_video_author_repository.dart';
@@ -108,8 +91,8 @@ import '../features/video/data/api_collection_subscription_repository.dart';
 import '../features/video/application/video_comments_controller.dart';
 import '../features/comments/data/api_comments_repository.dart';
 import '../features/comments/application/comments_controller.dart';
-import '../shared/application/bilibili_link_resolver.dart';
-import '../shared/data/public_bilibili_link_repository.dart';
+import '../features/comments/application/comment_link_resolver.dart';
+import '../features/comments/data/public_comment_video_link_repository.dart';
 import '../features/article/application/article_provider.dart';
 import '../features/article/data/api_article_repository.dart';
 import '../features/dynamic/application/dynamic_actions_controller.dart';
@@ -125,7 +108,6 @@ import '../features/library/application/library_controller.dart';
 import '../features/library/data/sqlite_library_repository.dart';
 import '../features/library/data/api_library_repository.dart';
 import '../features/playback/application/playback_session.dart';
-import '../features/playback/application/featured_prepared_engine.dart';
 import '../features/playback/application/playback_manager.dart';
 import '../features/playback/application/playback_rate_memory.dart';
 import '../features/playback/application/playback_volume_memory.dart';
@@ -156,7 +138,6 @@ import '../features/settings/data/installed_app_version.dart';
 import '../features/settings/data/sqlite_update_check_store.dart';
 import '../features/settings/application/system_fonts_controller.dart';
 import '../features/settings/data/sqlite_settings_repository.dart';
-import '../core/platform/android_device.dart';
 import 'platform_defaults.dart';
 import '../features/playback/application/playback_viewers_controller.dart';
 import '../features/playback/application/casting_controller.dart';
@@ -171,7 +152,6 @@ class AppDependencies {
     this.session,
     this.library,
     this.playback,
-    this._playbackRepository,
     this.playbackRateMemory,
     this.playbackVolumeMemory,
     this.window,
@@ -188,22 +168,11 @@ class AppDependencies {
     this._downloadAccountSubscription,
     this._downloadDiagnosticSubscription,
     this._appRecommendationCredentials,
-    this.androidDevice,
-    this._mobileNetwork,
   );
 
-  final AndroidDevice? androidDevice;
-  final MobilePlaybackNetwork? _mobileNetwork;
   final AppDatabase database;
   final ApiRequests requests;
   final BiliApiClient api;
-  ApiFeedRepository? _guestRecommendations;
-  ApiFeedRepository get _guestFeed =>
-      _guestRecommendations ??= ApiFeedRepository.guest(
-        api,
-        requests,
-        appIdentity: appRecommendationIdentity,
-      );
   final SessionRepository session;
   final CredentialStore _appRecommendationCredentials;
   late final appRecommendationIdentity = AppRecommendationIdentityStore(
@@ -212,10 +181,8 @@ class AppDependencies {
     accountScope: () => session.accountScope,
     accountChanges: session.changes,
     sessionCredentials: session,
-    onAuthorizationRejected: session.appAuthorizationRejected,
   );
   final SqliteLibraryRepository library;
-  final ApiPlaybackRepository _playbackRepository;
   final PlaybackManager playback;
   final PlaybackRateMemory playbackRateMemory;
   final PlaybackVolumeMemory playbackVolumeMemory;
@@ -288,14 +255,12 @@ class AppDependencies {
     WindowService? windowOverride,
     CoreDiagnosticLog? coreLog,
   }) async {
-    coreLog?.startupStage(StartupStage.dependenciesStarted);
     initializePlayerBackend();
     final window = windowOverride ?? WindowService();
     await window.initialize();
     final database = databaseOverride ?? await AppDatabase.open();
     await database.readSetting('schema_probe');
     coreLog ??= await CoreDiagnosticLog.create();
-    coreLog?.startupStage(StartupStage.databaseReady);
     final requests = ApiRequests(diagnostics: coreLog);
     final images = AppImageCache(
       ImageByteCache(
@@ -309,31 +274,14 @@ class AppDependencies {
     final webDevice = WebDeviceStore(
       SystemCredentialStore(keyPrefix: 'bilisail.web_device.v1'),
     );
-    late final SessionRepository session;
     final api = BiliApiClient(
-      onGrpcAuthenticationFailure: (token) =>
-          session.appAuthorizationRejected(token),
-      grpcIdentity: () {
-        final app = session.appCredentials;
-        if (app == null ||
-            app.invalid ||
-            session.accountScope != 'user:${app.mid}') {
-          return null;
-        }
-        return ApiGrpcIdentity(
-          profile: app.clientKind.apiProfile,
-          mid: app.mid,
-          accessToken: app.accessToken,
-          buvid: app.buvid,
-          expiresAt: app.expiresAt,
-        );
-      },
       loadAppDevice: const AppRequestDevice().load,
       sessionProvider: requests,
       prepareWebRequests: true,
       loadWebDevice: webDevice.load,
       saveWebDevice: webDevice.save,
     );
+    late final SessionRepository session;
     late final AppDependencies dependencies;
     final library = SqliteLibraryRepository(
       database,
@@ -341,50 +289,18 @@ class AppDependencies {
     );
     final sponsorTransport = DioApiTransport();
     final playbackLog = await PlaybackDiagnosticLog.create();
-    final device = Platform.isAndroid ? AndroidDevice() : null;
-    await device?.initialize();
-    if (device != null) coreLog?.startupStage(StartupStage.deviceChecked);
-    final profile = device?.value;
-    final television =
-        profile != null && (profile.leanback || profile.television);
     final settings = SqliteSettingsRepository(
       database,
-      defaultOrientation: orientationForPlatform(
-        defaultTargetPlatform,
-        television: television,
-      ),
-      defaultRecommendationSource: defaultRecommendationSource,
+      defaultNavigationMode: defaultWorkspaceNavigationMode,
       defaultShortcuts: defaultShortcuts,
-      defaultMobileMiniPlayerMode: mobileMiniPlayerModeForPlatform(
-        defaultTargetPlatform,
-      ),
-      defaultQuickFavorite: quickFavoriteForPlatform(
-        defaultTargetPlatform,
-        television: television,
-      ),
       defaultHighEnergyProgressEnabled: defaultHighEnergyProgressEnabled,
       defaultDanmakuArea: defaultDanmakuArea,
       defaultDanmakuFontScale: defaultDanmakuFontScale,
-      androidDanmakuDefaults: device == null
-          ? null
-          : (
-              detectedTelevision: television,
-              televisionScale: danmakuFontScaleForPlatform(
-                defaultTargetPlatform,
-                television: true,
-              ),
-            ),
       defaultPlayerControlsMode: defaultPlayerControlsMode,
-      defaultPlayerDoubleTapAction: defaultPlayerDoubleTapAction,
       defaultVideoCardHoverPlayback: defaultVideoCardHoverPlayback,
-      defaultFullTextTooltips: defaultFullTextTooltips,
-      defaultHomeCardCoverRatio: defaultHomeCardCoverRatio,
     );
-    final mobileNetwork = (Platform.isAndroid && !television) || Platform.isIOS
-        ? MobilePlaybackNetwork()
-        : null;
-    Future<MediaCdnPolicy> cdnPreference() async =>
-        (await settings.load()).mediaCdnFor(mobileNetwork?.value);
+    Future<MediaCdnPreference> cdnPreference() async =>
+        (await settings.load()).mediaCdn;
     Future<AudioQualityPreference> audioQualityPreference() async =>
         (await settings.load()).preferredAudioQuality;
     final playbackRepository = ApiPlaybackRepository(
@@ -406,9 +322,6 @@ class AppDependencies {
     final iosDownloadPhotos = Platform.isIOS
         ? IosDownloadPhotosExporter(coreLog)
         : null;
-    final directoryAccess = Platform.isMacOS
-        ? MacOSDownloadDirectoryAccess()
-        : null;
     late final SqliteDownloadRepository downloads;
     downloads = SqliteDownloadRepository(
       database,
@@ -421,24 +334,17 @@ class AppDependencies {
       transfer: Platform.isIOS
           ? const HttpDownloadTransfer(background: IosBackgroundTransfer())
           : null,
-      publicStorage: Platform.isIOS
-          ? const IosDownloadStorage()
-          : androidDownloadStorage,
+      publicStorage: androidDownloadStorage,
       requestMergedDownloadAccess: iosDownloadPhotos?.requestAccess,
       onMergedDownloadCompleted: iosDownloadPhotos?.save,
       defaultDirectory: const FileAccessService().defaultDownloadDirectory,
       files: DownloadFileStore(
-        restoreDirectoryAccess: directoryAccess?.restore,
-        rememberDirectoryAccess: directoryAccess?.remember,
         trustedDocumentsDirectory:
             const FileAccessService().trustedDownloadDocumentsDirectory,
       ),
     );
-    MediaKitEngine createPlayerEngine() =>
+    PlayerEngine createPlayerEngine() =>
         MediaKitEngine(onDiagnostic: playbackLog?.record);
-    final featuredStandby = FeaturedPreparedEngine(
-      createEngine: createPlayerEngine,
-    );
     final cardPreviews = VideoCardPreviewPlayback(
       createEngine: createPlayerEngine,
     );
@@ -459,9 +365,6 @@ class AppDependencies {
       );
     });
     final playbackRateMemory = PlaybackRateMemory();
-    final vodRouteHealth = VodRouteHealth(
-      readNetwork: playbackNetworkFingerprint,
-    );
     final playbackListeningMode = PlaybackListeningMode();
     final playbackVolumeMemory = PlaybackVolumeMemory(
       savedVolume: await settings.loadRememberedVolume(),
@@ -475,14 +378,11 @@ class AppDependencies {
       ),
     );
     SystemMediaControls? systemMedia;
-    coreLog?.startupStage(StartupStage.mediaControlsStarted);
     try {
       systemMedia = await createSystemMediaControls();
     } catch (_) {
       reportSystemMediaFailure();
     }
-    final audioFocus = await PlaybackAudioFocus.mobile();
-    coreLog?.startupStage(StartupStage.mediaControlsFinished);
     final playback = PlaybackManager(
       systemMediaControls: systemMedia,
       createSession: (sleepTimer) {
@@ -499,50 +399,27 @@ class AppDependencies {
           networkMetadata: playbackRepository,
           networkContent: networkContent,
         );
-        final engine = createPlayerEngine();
-        late final PlaybackSession playbackSession;
-        return playbackSession = PlaybackSession(
-          audioFocus: audioFocus,
+        return PlaybackSession(
           cardPreviews: Platform.isWindows ? cardPreviews : null,
           sleepTimer: sleepTimer,
           rateMemory: playbackRateMemory,
-          vodRouteHealth: vodRouteHealth,
-          onRouteOpened: (generation, route) {
-            if (playbackSession.engine case final MediaKitEngine active) {
-              playbackLog?.recordRoute(active.diagnosticId, generation, route);
-            }
-          },
           volumeMemory: playbackVolumeMemory,
           listeningMode: playbackListeningMode,
           sponsorRepository: ApiSponsorRepository(
             SponsorBlockClient(sponsorTransport),
           ),
-          engine: engine,
-          featuredStandby: featuredStandby,
-          resolveFeatured: playbackRepository.resolveForFeaturedPreparation,
+          engine: createPlayerEngine(),
           repository: repository,
           historyRepository: ApiPlaybackHistoryRepository(
             PlaybackHistoryClient(api),
             requests,
-            loadAppIdentity: () =>
-                dependencies.appRecommendationIdentity.requestIdentity(),
             accountScope: () => session.accountScope,
           ),
           sessionEpoch: () => requests.sessionEpoch,
           metadataRepository: repository,
           contentRepository: repository.content,
           isRoomLive: networkContent.isRoomLive,
-          onLiveRecovery: (generation, outcome) {
-            if (playbackSession.engine case final MediaKitEngine active) {
-              playbackLog?.recordLiveRecovery(
-                active.diagnosticId,
-                generation,
-                outcome,
-              );
-            }
-          },
           defaultLiveQuality: defaultNetworkLiveQuality,
-          playbackNetwork: mobileNetwork,
           accountScope: () => session.accountScope,
           progress: LocalProgressStore(
             readProgress: library.resumePosition,
@@ -585,7 +462,6 @@ class AppDependencies {
         }
       },
     );
-    coreLog?.startupStage(StartupStage.downloadsStarted);
     await downloads.initialize();
     var downloadAccount = (session.accountScope, requests.sessionEpoch);
     final downloadAccountSubscription = session.changes.listen((_) {
@@ -603,7 +479,6 @@ class AppDependencies {
       session,
       library,
       playback,
-      playbackRepository,
       playbackRateMemory,
       playbackVolumeMemory,
       window,
@@ -611,10 +486,7 @@ class AppDependencies {
       playbackLog,
       coreLog,
       images,
-      GitHubUpdateRepository(
-        versionLoader: loadInstalledAppVersion,
-        targetLoader: const AppUpdatePlatform().target,
-      ),
+      GitHubUpdateRepository(versionLoader: loadInstalledAppVersion),
       cardPreviews,
       settings,
       downloads,
@@ -624,8 +496,6 @@ class AppDependencies {
       downloadDiagnosticSubscription,
       appRecommendationCredentials ??
           SystemCredentialStore(keyPrefix: 'bilisail.app_recommendation.v1'),
-      device,
-      mobileNetwork,
     );
     if (coreLog != null) {
       androidDownloadStorage?.startMediaScanLogging(coreLog);
@@ -635,17 +505,6 @@ class AppDependencies {
 
   Widget scope(Widget child) {
     final videos = ApiVideoRepository(api, requests);
-    final videoActions = ApiVideoActionsRepository(
-      VideoActionsClient(api),
-      requests,
-      accountScope: () => session.accountScope,
-      appCredentials: () => session.appCredentials,
-    );
-    final feed = ApiFeedRepository(
-      api,
-      requests,
-      appIdentity: appRecommendationIdentity,
-    );
     final live = ApiLiveRepository(
       LiveClient(api),
       requests,
@@ -654,23 +513,10 @@ class AppDependencies {
     return ProviderScope(
       overrides: [
         logExportRepositoryProvider.overrideWithValue(logExports),
-        bilibiliLinkRepositoryProvider.overrideWithValue(
-          PublicBilibiliLinkRepository(api, requests),
+        commentVideoLinkRepositoryProvider.overrideWithValue(
+          PublicCommentVideoLinkRepository(api, requests),
         ),
         downloadRepositoryProvider.overrideWithValue(downloads),
-        autoImportDownloadsToPhotosProvider.overrideWithValue(
-          downloads.onMergedDownloadCompleted != null,
-        ),
-        if (files.downloadDirectoryPicker case final pick?)
-          downloadDirectoryPickerProvider.overrideWithValue(
-            DownloadDirectoryChooser(
-              pick: pick,
-              pickerOnly: files.requiresDownloadDirectoryPicker,
-              discard: Platform.isMacOS || Platform.isIOS
-                  ? files.discardDownloadDirectory
-                  : null,
-            ),
-          ),
         publicDownloadStorageProvider.overrideWithValue(
           _androidDownloadStorage,
         ),
@@ -684,22 +530,13 @@ class AppDependencies {
           ),
         ),
         castDeviceRepositoryFactoryProvider.overrideWithValue(
-          () => DlnaCastRepository(
-            enableMulticastReception: Platform.isAndroid
-                ? enableAndroidCastMulticast
-                : null,
-          ),
+          DlnaCastRepository.new,
         ),
         castLifetimeTrackerProvider.overrideWithValue(requests.trackLifetime),
-        playbackViewerRepositoryProvider.overrideWithValue(_playbackRepository),
+        playbackViewerRepositoryProvider.overrideWithValue(
+          ApiPlaybackRepository(api, requests),
+        ),
         appUpdateRepositoryProvider.overrideWithValue(updates),
-        if (const AppUpdatePlatform().supported)
-          updateFilesProvider.overrideWithValue(
-            GitHubUpdateFiles(
-              cache: getApplicationCacheDirectory,
-              handoff: const AppUpdatePlatform().handoff,
-            ),
-          ),
         updateCheckStoreProvider.overrideWithValue(
           SqliteUpdateCheckStore(database),
         ),
@@ -707,40 +544,21 @@ class AppDependencies {
           (ref) => ref.watch(externalLinkOpenerProvider),
         ),
         accountMessageIndicatorProvider.overrideWith((ref) {
-          final count = ref.watch(homeMessageCountProvider);
+          final unread = ref.watch(unreadMessagesProvider);
           return AccountMessageIndicator(
-            count: count.isLoading || count.hasError ? 0 : count.value ?? 0,
-            failed: count.hasError,
-            refresh: () =>
-                ref.read(homeMessageCountProvider.notifier).check(retry: true),
+            count: unread.isLoading || unread.hasError
+                ? 0
+                : unread.value?.values.fold<int>(0, (a, b) => a + b) ?? 0,
+            failed: unread.hasError,
+            refresh: () => ref.invalidate(unreadMessagesProvider),
           );
         }),
         accountOverviewRepositoryProvider.overrideWithValue(
           ApiAccountOverviewRepository(AccountClient(api), requests),
         ),
-        lotteryPageOpenerProvider.overrideWithValue(
-          (context, uri, {onRepost}) => showLotteryPage(
-            context,
-            uri,
-            requests: requests,
-            jar: api.cookieJar,
-            onRepost: onRepost,
-          ),
-        ),
-        messagePageOpenerProvider.overrideWithValue(
-          (context, uri) => showMessagePage(
-            context,
-            uri,
-            requests: requests,
-            jar: api.cookieJar,
-          ),
-        ),
         messageRepositoryProvider.overrideWithValue(
           ApiMessageRepository(
-            MessageClient(
-              api,
-              onSessionPage: requests.diagnostics?.messageSessionPage,
-            ),
+            MessageClient(api),
             requests,
             accountScope: () => session.accountScope,
           ),
@@ -809,22 +627,19 @@ class AppDependencies {
             accountScope: () => session.accountScope,
           ),
         ),
-        feedRepositoryProvider.overrideWithValue(feed),
-        guestFeedRepositoryProvider.overrideWith((ref) => _guestFeed),
-        videoFeedbackRepositoryProvider.overrideWithValue(feed),
+        feedRepositoryProvider.overrideWithValue(
+          ApiFeedRepository(
+            api,
+            requests,
+            appIdentity: appRecommendationIdentity,
+          ),
+        ),
         appRecommendationIdentityRepositoryProvider.overrideWithValue(
           appRecommendationIdentity,
         ),
         homeRepositoryProvider.overrideWithValue(
           ApiHomeRepository(
             HomeClient(api),
-            requests,
-            accountScope: () => session.accountScope,
-          ),
-        ),
-        guestLiveRecommendationsProvider.overrideWith(
-          (ref) => ApiHomeRepository(
-            HomeClient(_guestFeed.api),
             requests,
             accountScope: () => session.accountScope,
           ),
@@ -871,10 +686,12 @@ class AppDependencies {
             accountScope: () => session.accountScope,
           ),
         ),
-        videoActionsRepositoryProvider.overrideWithValue(videoActions),
-        videoShareRepositoryProvider.overrideWithValue(videoActions),
-        featuredPlayInfoPreparationProvider.overrideWithValue(
-          _playbackRepository.featuredPlayInfo.prepare,
+        videoActionsRepositoryProvider.overrideWithValue(
+          ApiVideoActionsRepository(
+            VideoActionsClient(api),
+            requests,
+            accountScope: () => session.accountScope,
+          ),
         ),
         videoRepositoryProvider.overrideWithValue(videos),
         interactiveVideoRepositoryProvider.overrideWithValue(videos),
@@ -979,45 +796,26 @@ class AppDependencies {
           ),
         ),
         settingsRepositoryProvider.overrideWithValue(settings),
-        quickSetupRepositoryProvider.overrideWith(
-          (_) => playback.sessions.isEmpty ? settings : null,
-        ),
         appIconServiceProvider.overrideWithValue(const NativeAppIconService()),
         cdnSpeedTestRepositoryProvider.overrideWithValue(
           ApiCdnSpeedTestRepository(api, requests),
         ),
         settingsDefaultsProvider.overrideWithValue(settings.defaults),
-        networkQualitySupportedProvider.overrideWithValue(
-          _mobileNetwork != null,
-        ),
         systemFontCatalogProvider.overrideWithValue(
           const NativeSystemFontCatalog(),
         ),
         authRepositoryProvider.overrideWithValue(session),
-        originalImageRepositoryProvider.overrideWith((ref) {
-          ref.watch(imageViewerSessionProvider);
-          final transport = PublicImageTransport();
-          ref.onDispose(transport.close);
-          return NetworkOriginalImageRepository(loader: transport.load);
-        }),
+        originalImageRepositoryProvider.overrideWithValue(
+          NetworkOriginalImageRepository(),
+        ),
         if (Platform.isIOS || Platform.isLinux)
           commentImageSaverProvider.overrideWithValue(saveCommentImageFile),
-        if (Platform.isAndroid || Platform.isIOS) ...[
-          playerBatteryReaderProvider.overrideWithValue(readPlayerBattery),
-          playerScreenshotProvider.overrideWith(
-            (ref) => PlayerScreenshot(
-              const NativeImageExportService().savePlayerFrame,
-            ),
-          ),
-        ],
         imageExportServiceProvider.overrideWithValue(
           const NativeImageExportService(),
         ),
         imageViewerSessionProvider.overrideWith(
           (ref) => ref.watch(
-            authControllerProvider.select(
-              (state) => (state.status, state.mid, requests.sessionEpoch),
-            ),
+            authControllerProvider.select((state) => (state.status, state.mid)),
           ),
         ),
         playbackManagerProvider.overrideWithValue(playback),
@@ -1030,23 +828,21 @@ class AppDependencies {
 
   Future<void> _close() async {
     coreLog?.record(CoreDiagnosticEvent.shutdown);
-    androidDevice?.dispose();
     updates.close();
     try {
       await _downloadAccountSubscription.cancel();
       await _downloadDiagnosticSubscription.cancel();
       await downloads.close();
       await cardPreviews.close();
+      // Flush the final history observation while its account epoch is valid.
+      await playback.close();
     } finally {
+      _androidDownloadStorage?.stopMediaScanLogging();
       try {
-        // Keep the account epoch valid until the last playback progress flush.
-        await playbackWindow.close(
-          mainWindow: window,
-          releasePlayback: playback.close,
-        );
+        // SDK-managed HWNDs must retire while the shared engine and its message
+        // loop are still alive, after their Flutter views have unmounted.
+        await playbackWindow.close();
       } finally {
-        _mobileNetwork?.dispose();
-        _androidDownloadStorage?.stopMediaScanLogging();
         requests.advanceSession();
         try {
           try {
@@ -1057,7 +853,6 @@ class AppDependencies {
         } finally {
           try {
             sponsorTransport.close();
-            _guestRecommendations?.api.close();
             api.close();
           } finally {
             try {

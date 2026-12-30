@@ -8,72 +8,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 
-import 'android_layered_video.dart';
 import 'native_player_properties.dart';
 import 'player_contract.dart';
 
 const _channel = MethodChannel('bilisail/hdr_video');
-
-/// The display can switch before a swapchain exists, or outlive a failed one.
-/// Keep its ownership separate from the native plane and the Flutter view ID.
-final class WindowsHdrSession {
-  static int _nextOwner = 0;
-  int? _owner;
-  bool _failed = false;
-
-  Future<String?> request(int view, bool Function() current) async {
-    if (_failed) return NativeHdrOutput.supportedTransfer(view);
-    final owner = _owner ??= ++_nextOwner;
-    final watch = Stopwatch()..start();
-    try {
-      while (current() && _owner == owner) {
-        final answer = await _channel
-            .invokeMethod<String>('requestWindowsHdr', {
-              'view': view,
-              'owner': owner,
-            })
-            .timeout(const Duration(seconds: 2));
-        if (!current() || _owner != owner) return null;
-        if (answer != 'pending') return answer;
-        if (watch.elapsed >= const Duration(seconds: 4)) break;
-        await Future<void>.delayed(const Duration(milliseconds: 80));
-      }
-    } on MissingPluginException {
-      // A runner without display switching can still expose a PQ surface.
-    } on PlatformException {
-      // Fall back to read-only detection.
-    } on TimeoutException {
-      // Release the token even if the driver completes the switch late.
-    }
-    if (!current() || _owner != owner) return null;
-    fail();
-    return NativeHdrOutput.supportedTransfer(view);
-  }
-
-  void fail() {
-    _failed = true;
-    release();
-  }
-
-  void release() {
-    final owner = _owner;
-    _owner = null;
-    if (owner != null) unawaited(_release(owner));
-  }
-
-  Future<void> _release(int owner) async {
-    try {
-      await _channel.invokeMethod<void>('releaseWindowsHdr', owner);
-    } on MissingPluginException {
-      // The runner also restores outstanding displays on engine teardown.
-    } on PlatformException catch (error) {
-      debugPrint('Could not release Windows HDR: ${error.code}');
-    }
-  }
-}
-
-bool get usesAppleMetalOutput => Platform.isIOS || Platform.isMacOS;
-bool get usesPresentationFeedback => usesAppleMetalOutput || Platform.isLinux;
 
 bool hasCompatibleHdrBase({
   required String profile,
@@ -103,36 +41,17 @@ bool isNativeHdrSource({
 /// The target owns the display surface. The same mpv clock and audio track
 /// continue running when the surface moves between inline and fullscreen.
 final class NativeHdrOutput {
-  NativeHdrOutput._(
-    this.id,
-    this.viewId,
-    this.dimensions,
-    this.transfer,
-    this._original,
-    this.androidUnderlay,
-  );
+  NativeHdrOutput._(this.id, this.viewId, this.dimensions, this._original);
 
   final int id;
   final int viewId;
   final VideoDimensions dimensions;
-  final String transfer;
-  bool verified = false;
   final Map<String, String> _original;
-  final bool androidUnderlay;
 
-  Future<bool> stillPresented() async =>
-      await _channel.invokeMethod<bool>('matches', {'id': id}) == true;
-
-  static Future<String?> supportedTransfer(
-    int viewId, {
-    String? sourceTransfer,
-  }) async {
+  static Future<String?> supportedTransfer(int viewId) async {
     try {
       return await _channel
-          .invokeMethod<String>('supported', {
-            'view': viewId,
-            'transfer': ?sourceTransfer,
-          })
+          .invokeMethod<String>('supported', {'view': viewId})
           .timeout(const Duration(seconds: 2), onTimeout: () => null);
     } on MissingPluginException {
       return null;
@@ -147,12 +66,7 @@ final class NativeHdrOutput {
     int viewId,
     String transfer, {
     required bool dolby,
-    bool preferAndroidUnderlay = false,
-    required VideoDecodingMode decoding,
     required String profile,
-    required bool Function() isCurrent,
-    void Function(NativeHdrOutput)? mountNativeLayer,
-    VoidCallback? showNegotiatedLayer,
   }) async {
     int? id;
     try {
@@ -160,7 +74,6 @@ final class NativeHdrOutput {
         'width': size.width,
         'height': size.height,
         'view': viewId,
-        'transfer': transfer,
       });
       id = await creating.timeout(
         const Duration(seconds: 2),
@@ -184,31 +97,13 @@ final class NativeHdrOutput {
     }
     if (id == null || id == 0) return null;
     final original = <String, String>{};
-    final layered =
-        Platform.isAndroid &&
-        preferAndroidUnderlay &&
-        isCurrent() &&
-        await AndroidLayeredVideo.requestUnderlay(id);
-    final target = NativeHdrOutput._(
-      id,
-      viewId,
-      size,
-      transfer,
-      original,
-      layered,
-    );
-    if (!isCurrent()) {
-      await target.release();
-      return null;
-    }
+    final target = NativeHdrOutput._(id, viewId, size, original);
     void set(String key, String value) {
       final previous = original[key] ?? player.getProperty(key);
       player.setProperty(key, value);
       original[key] = previous;
     }
 
-    final appleDolby = usesAppleMetalOutput && dolby;
-    var guardedVideoToolbox = false;
     try {
       set('vo', 'null');
       if (dolby && player.getProperty('vf').contains('@bilisail_dovi:')) {
@@ -217,105 +112,41 @@ final class NativeHdrOutput {
         original['vf'] = player.getProperty('vf');
         await player.native.command(['vf', 'remove', '@bilisail_dovi']);
       }
-      if (Platform.isLinux) {
+      if (Platform.isAndroid) {
         set('wid', id.toString());
-        if (dolby) set('bilisail-linux-dovi', 'yes');
-        if (decoding == VideoDecodingMode.automatic) set('hwdec', 'auto');
-      } else if (Platform.isAndroid || usesAppleMetalOutput) {
-        set('wid', id.toString());
-        if (appleDolby &&
-            decoding == VideoDecodingMode.automatic &&
-            player.getProperty('bilisail-vt-dovi').isNotEmpty) {
-          // The native guard rejects incomplete frames before the VO queue.
-          set('bilisail-vt-dovi', 'yes');
-          guardedVideoToolbox = player.getProperty('bilisail-vt-dovi') == 'yes';
-        }
-        if (dolby) set('hwdec', guardedVideoToolbox ? 'videotoolbox' : 'no');
-        if (Platform.isAndroid) {
-          set('android-surface-size', '${size.width}x${size.height}');
-        }
+        // Android opaque hardware frames can lose the Dolby RPU. Preserve it
+        // for both Profile 5 reshaping and Profile 8 dynamic metadata.
+        if (dolby) set('hwdec', 'no');
+        set('android-surface-size', '${size.width}x${size.height}');
       } else {
         set('d3d11-output-mode', 'composition');
         set('d3d11-output-format', 'rgb10_a2');
         set('d3d11-composition-size', '${size.width}x${size.height}');
       }
-      set(
-        'gpu-api',
-        Platform.isLinux
-            ? 'opengl'
-            : Platform.isWindows
-            ? 'd3d11'
-            : 'vulkan',
-      );
-      set(
-        'gpu-context',
-        Platform.isLinux
-            ? 'bilisail-wayland'
-            : usesAppleMetalOutput
-            ? 'moltenvk'
-            : Platform.isAndroid
-            ? 'androidvk'
-            : 'd3d11',
-      );
-      set('target-prim', transfer == 'srgb' ? 'bt.709' : 'bt.2020');
+      set('gpu-api', Platform.isAndroid ? 'vulkan' : 'd3d11');
+      set('gpu-context', Platform.isAndroid ? 'androidvk' : 'd3d11');
+      set('target-prim', 'bt.2020');
       set('target-trc', transfer);
-      if (usesAppleMetalOutput && transfer == 'srgb') {
-        // Core Animation consumes the piecewise transfer tagged on the layer.
-        set('treat-srgb-as-power22', 'no');
-      }
       set('target-colorspace-hint', 'yes');
-      if (usesAppleMetalOutput) {
-        mountNativeLayer?.call(target);
-        // A paused frame submitted to an unattached layer may never appear.
-        var attached = false;
-        for (var i = 0; i < 50 && !attached; i++) {
-          if (!isCurrent()) break;
-          attached = await _channel.invokeMethod<bool>('attached', id) == true;
-          if (!attached) {
-            await Future<void>.delayed(const Duration(milliseconds: 20));
-          }
-        }
-        if (!attached) throw StateError('The Metal layer has no window');
-      }
       set('vo', 'gpu-next');
       // A requested PQ target alone does not prove that the presentation
       // surface negotiated PQ. Inspect the actual output before revealing it.
-      var exposed = false;
-      for (var i = 0; i < (usesAppleMetalOutput ? 160 : 80); i++) {
-        if (!isCurrent()) break;
+      for (var i = 0; i < 80; i++) {
         final matrix = player.getProperty('video-out-params/colormatrix');
         final inputTransfer = player.getProperty('video-out-params/gamma');
         // Prefer the full RPU even for Profile 8. After giving software decode
         // time to supply it, accept an explicitly signaled PQ or HLG base.
-        final decoder = appleDolby ? player.getProperty('hwdec-current') : '';
-        final software = !appleDolby || decoder == 'no';
-        final decoderReady =
-            software || (guardedVideoToolbox && decoder == 'videotoolbox');
         final usableColor =
             (!dolby && (inputTransfer == 'pq' || inputTransfer == 'hlg')) ||
             matrix == 'dolbyvision' ||
             (i >= 60 &&
-                software &&
-                (!Platform.isLinux ||
-                    player.getProperty('hwdec-current') == 'no') &&
                 hasCompatibleHdrBase(
                   profile: profile,
                   matrix: matrix,
                   primaries: player.getProperty('video-out-params/primaries'),
                   transfer: inputTransfer,
                 ));
-        if (guardedVideoToolbox &&
-            i == 50 &&
-            (!decoderReady ||
-                !usableColor ||
-                player.getProperty('current-vo') != 'gpu-next' ||
-                player.getProperty('video-target-params/gamma') != transfer)) {
-          set('hwdec', 'no');
-          guardedVideoToolbox = false;
-          continue;
-        }
-        if (decoderReady &&
-            player.getProperty('current-vo') == 'gpu-next' &&
+        if (player.getProperty('current-vo') == 'gpu-next' &&
             player.getProperty('video-target-params/gamma') == transfer &&
             usableColor) {
           if (Platform.isWindows) {
@@ -327,68 +158,18 @@ final class NativeHdrOutput {
               break;
             }
           }
-          // A compositor can discard an occluded drawable. Reveal the
-          // negotiated layer before waiting for presentation feedback.
-          final revealing = usesPresentationFeedback && !exposed;
-          if (revealing) {
-            exposed = true;
-            if (Platform.isLinux) mountNativeLayer?.call(target);
-            showNegotiatedLayer?.call();
-            await WidgetsBinding.instance.endOfFrame.timeout(
-              const Duration(milliseconds: 300),
-              onTimeout: () {},
-            );
-          }
-          if ((revealing || (Platform.isLinux && i % 8 == 0)) &&
-              player.getProperty('pause') == 'yes') {
-            // A newly placed Wayland buffer can be discarded. Repaint the
-            // paused frame without moving the clock or changing subtitles.
-            final overlay = id.toString();
-            await player.native.command([
-              'osd-overlay',
-              overlay,
-              'ass-events',
-              '',
-            ]);
-            await player.native.command(['osd-overlay', overlay, 'none', '']);
-          }
-          if (usesPresentationFeedback &&
-              await _channel.invokeMethod<bool>('matches', {
-                    'id': id,
-                    'transfer': transfer,
-                  }) !=
-                  true) {
-            await Future<void>.delayed(const Duration(milliseconds: 25));
-            continue;
-          }
-          if (!isCurrent()) break;
-          target.verified = true;
           return target;
         }
         // Some Android MediaCodec/Vulkan combinations cannot import HDR frames.
         // Retain hardware decode whenever it supplies usable HDR color.
-        if (!Platform.isLinux &&
-            !appleDolby &&
-            i == 30 &&
-            !usableColor &&
-            player.getProperty('hwdec') != 'no') {
+        if (i == 30 && !usableColor && player.getProperty('hwdec') != 'no') {
           set('hwdec', 'no');
         }
         await Future<void>.delayed(const Duration(milliseconds: 25));
       }
-      if (!isCurrent()) throw const _HdrCancelled();
-      final surface = usesAppleMetalOutput
-          ? await _channel.invokeMethod<String>('describe', id)
-          : null;
-      throw StateError(
-        'HDR swapchain unavailable '
-        '(vo=${player.getProperty('current-vo')}, '
-        'matrix=${player.getProperty('video-out-params/colormatrix')}, '
-        'source=${player.getProperty('video-out-params/gamma')}, '
-        'target=${player.getProperty('video-target-params/gamma')}, layer=$surface)',
-      );
+      throw StateError('HDR swapchain unavailable');
     } on Object catch (error) {
-      if (isCurrent()) debugPrint('HDR output unavailable: $error');
+      debugPrint('HDR output unavailable: $error');
       await target.restore(player);
       return null;
     }
@@ -422,83 +203,56 @@ final class NativeHdrOutput {
   Widget build() => Center(
     child: AspectRatio(
       aspectRatio: dimensions.width / dimensions.height,
-      child: switch (defaultTargetPlatform) {
-        TargetPlatform.android => buildAndroidDecoderSurface(
-          id,
-          layered: androidUnderlay,
-        ),
-        TargetPlatform.iOS => UiKitView(
-          key: ValueKey(id),
-          viewType: 'bilisail/hdr_video',
-          creationParams: id,
-          creationParamsCodec: const StandardMessageCodec(),
-          hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-        ),
-        TargetPlatform.macOS => AppKitView(
-          key: ValueKey(id),
-          viewType: 'bilisail/hdr_video',
-          creationParams: id,
-          creationParamsCodec: const StandardMessageCodec(),
-          hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-        ),
-        _ => buildDesktopHdrSurface(id),
-      },
+      child: Platform.isAndroid
+          ? PlatformViewLink(
+              key: ValueKey(id),
+              viewType: 'bilisail/hdr_video',
+              surfaceFactory: (_, controller) => AndroidViewSurface(
+                controller: controller as AndroidViewController,
+                hitTestBehavior: PlatformViewHitTestBehavior.transparent,
+                gestureRecognizers:
+                    const <Factory<OneSequenceGestureRecognizer>>{},
+              ),
+              onCreatePlatformView: (params) {
+                final controller =
+                    PlatformViewsService.initExpensiveAndroidView(
+                      id: params.id,
+                      viewType: 'bilisail/hdr_video',
+                      layoutDirection: TextDirection.ltr,
+                      creationParams: id,
+                      creationParamsCodec: const StandardMessageCodec(),
+                    )..addOnPlatformViewCreatedListener(
+                      params.onPlatformViewCreated,
+                    );
+                unawaited(controller.create());
+                return controller;
+              },
+            )
+          : _WindowsHdrSurface(key: ValueKey(id), target: id),
     ),
   );
 }
 
-final class _HdrCancelled implements Exception {
-  const _HdrCancelled();
-}
-
-Widget buildAndroidDecoderSurface(int id, {bool layered = false}) => layered
-    ? AndroidLayeredVideo.viewport(id)
-    : PlatformViewLink(
-        key: ValueKey(id),
-        viewType: 'bilisail/hdr_video',
-        surfaceFactory: (_, controller) => AndroidViewSurface(
-          controller: controller as AndroidViewController,
-          hitTestBehavior: PlatformViewHitTestBehavior.transparent,
-          gestureRecognizers: const <Factory<OneSequenceGestureRecognizer>>{},
-        ),
-        onCreatePlatformView: (params) {
-          final controller = PlatformViewsService.initExpensiveAndroidView(
-            id: params.id,
-            viewType: 'bilisail/hdr_video',
-            layoutDirection: TextDirection.ltr,
-            creationParams: id,
-            creationParamsCodec: const StandardMessageCodec(),
-          )..addOnPlatformViewCreatedListener(params.onPlatformViewCreated);
-          unawaited(controller.create());
-          return controller;
-        },
-      );
-
-Widget buildDesktopHdrSurface(int id) =>
-    _DesktopHdrSurface(key: ValueKey(id), target: id);
-
-final class _DesktopHdrSurface extends LeafRenderObjectWidget {
-  const _DesktopHdrSurface({super.key, required this.target});
+final class _WindowsHdrSurface extends LeafRenderObjectWidget {
+  const _WindowsHdrSurface({super.key, required this.target});
   final int target;
   @override
   RenderBox createRenderObject(BuildContext context) =>
-      _DesktopHdrBox(target, View.of(context).devicePixelRatio);
+      _WindowsHdrBox(target, View.of(context).devicePixelRatio);
   @override
-  void updateRenderObject(BuildContext context, _DesktopHdrBox renderObject) {
+  void updateRenderObject(BuildContext context, _WindowsHdrBox renderObject) {
     renderObject.dpr = View.of(context).devicePixelRatio;
     renderObject.markNeedsPaint();
   }
 }
 
-final class _DesktopHdrBox extends RenderBox {
-  _DesktopHdrBox(this.target, this.dpr);
+final class _WindowsHdrBox extends RenderBox {
+  _WindowsHdrBox(this.target, this.dpr);
   static int _nextOwner = 0;
   final int placementId = ++_nextOwner;
   final int target;
   double dpr;
-  Rect? _placed, _pending;
-  Timer? _retry;
-  int _attempt = 0;
+  Rect? last;
   int revision = 0;
   @override
   void attach(PipelineOwner owner) {
@@ -538,54 +292,24 @@ final class _DesktopHdrBox extends RenderBox {
       (box.right * dpr).roundToDouble(),
       (box.bottom * dpr).roundToDouble(),
     );
-    if (_placed == rect || _pending == rect) return;
-    _retry?.cancel();
-    _placed = null;
-    _pending = rect;
-    unawaited(_submit(rect, ++_attempt));
-  }
-
-  Future<void> _submit(Rect rect, int attempt, {int retries = 0}) async {
-    bool accepted;
-    try {
-      final result = await _channel
-          .invokeMethod<bool>('place', {
-            'id': target,
-            'owner': placementId,
-            'x': rect.left.toInt(),
-            'y': rect.top.toInt(),
-            'width': rect.width.toInt(),
-            'height': rect.height.toInt(),
-          })
-          .timeout(const Duration(seconds: 2));
-      // Wayland acknowledges placement with an empty reply and reports
-      // presentation separately. DirectComposition returns Commit's result.
-      accepted = result ?? !Platform.isWindows;
-    } on PlatformException {
-      accepted = false;
-    } on TimeoutException {
-      accepted = false;
-    } on MissingPluginException {
-      return;
-    }
-    if (!attached || attempt != _attempt) return;
-    if (accepted) {
-      _placed = rect;
-      _pending = null;
-    } else if (retries < 2) {
-      // A paused video need not produce another frame. A move or detach
-      // invalidates both the pending timer and any late channel response.
-      _retry = Timer(Duration(milliseconds: 100 << retries), () {
-        unawaited(_submit(rect, attempt, retries: retries + 1));
-      });
+    if (last != rect) {
+      last = rect;
+      unawaited(
+        _channel.invokeMethod<void>('place', {
+          'id': target,
+          'owner': placementId,
+          'x': rect.left.toInt(),
+          'y': rect.top.toInt(),
+          'width': rect.width.toInt(),
+          'height': rect.height.toInt(),
+        }),
+      );
     }
   }
 
   @override
   void detach() {
-    _retry?.cancel();
-    _attempt++;
-    _placed = _pending = null;
+    last = null;
     revision++;
     unawaited(
       _channel.invokeMethod<void>('hide', {'id': target, 'owner': placementId}),

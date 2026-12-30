@@ -34,10 +34,9 @@ class _DesktopWindowControlsState extends State<DesktopWindowControls>
 
   @override
   Widget build(BuildContext context) => SizedBox(
-    width: 3 * desktopCaptionButtonWidth,
+    width: 138,
     height: desktopCaptionHeight,
     child: Row(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         DesktopCaptionButton(
           tooltip: '最小化',

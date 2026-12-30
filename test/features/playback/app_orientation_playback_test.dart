@@ -25,15 +25,12 @@ void main() {
     AppOrientationPreference.landscape,
   ]) {
     for (final display in [const Size(400, 800), const Size(800, 1200)]) {
-      final direction = display.shortestSide < 600
-          ? FullScreenDirection.automatic
-          : FullScreenDirection.video;
       for (final dimensions in [
         const VideoDimensions(1920, 1080),
         const VideoDimensions(1080, 1920),
       ]) {
         testWidgets(
-          '$direction overrides $orientation for ${dimensions.width}x${dimensions.height} on $display',
+          'browse $orientation yields to video ${dimensions.width}x${dimensions.height} on $display',
           (tester) async {
             tester.view.devicePixelRatio = 1;
             tester.view.display.size = display;
@@ -72,10 +69,7 @@ void main() {
               accountScope: () => 'guest',
             );
             addTearDown(session.close);
-            final settings = AppSettings(
-              orientation: orientation,
-              fullScreenDirection: direction,
-            );
+            final settings = AppSettings(orientation: orientation);
             await tester.pumpWidget(
               ProviderScope(
                 overrides: [

@@ -7,7 +7,6 @@ import 'package:flutter/services.dart';
 import '../../../shared/ui/app_notice.dart';
 import '../application/playback_information_controller.dart';
 import '../application/playback_session.dart';
-import '../domain/sponsor_repository.dart';
 
 class PlayerInformationTab extends StatefulWidget {
   const PlayerInformationTab({super.key, this.session});
@@ -112,9 +111,6 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
         final snapshot = info.snapshot;
         final native = info.native;
         final diagnostics = native?.diagnostics;
-        final requested =
-            widget.session?.videoEnhancements ?? noVideoEnhancements;
-        final applied = native?.appliedEnhancements;
         final dimensions = snapshot.videoDimensions;
         final bufferAhead = snapshot.buffered - snapshot.position;
         final summary = info.hasSource ? '约每秒刷新 · 未提供的参数显示为 —' : '当前没有已加载的媒体';
@@ -140,21 +136,6 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
               ),
             ],
           ),
-          if (info.network case final network?)
-            (
-              '网络与流量',
-              [
-                ('当前网络', network.path.label),
-                if (network.video case final video?) ('视频起播线路', video),
-                if (network.audio case final audio?) ('音频起播线路', audio),
-                (
-                  '套餐抵扣',
-                  network.path.useMobileQuality ? '未核实，可能消耗通用流量' : '请以运营商明细为准',
-                ),
-                ('线路说明', '地址标记不代表免流，也不涵盖重定向或直播分片'),
-              ],
-            ),
-          if (info.skipInfo case final skip?) ('跳过片段', _skipRows(skip)),
           (
             '视频与输出',
             [
@@ -185,17 +166,6 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
                   diagnostics?.outputHeight,
                 ),
               ),
-              if (requested.superResolution != SuperResolution.off)
-                (
-                  '超分辨率',
-                  switch (applied?.superResolution) {
-                    SuperResolution.efficiency => 'Anime4K 效率',
-                    SuperResolution.quality => 'Anime4K 画质',
-                    _ => '未启用',
-                  },
-                ),
-              if (requested.interpolation)
-                ('插帧', applied?.interpolation == true ? '显示同步已启用' : '显示同步未启用'),
               ('源帧率', _number(native?.sourceFps, ' fps')),
               ('滤镜输出帧率（估算）', _number(native?.outputFps, ' fps')),
               ('视频码率（实时）', _bitrate(native?.videoBitrate)),
@@ -245,37 +215,8 @@ class _PlayerInformationTabState extends State<PlayerInformationTab>
               ),
               ('声道数', diagnostics?.audioChannels?.toString() ?? '—'),
               ('均衡增益', _number(native?.audioGainDb, ' dB')),
-              if (native?.requestedAudioDriver case final driver?)
-                ('请求音频输出', driver.label),
               ('音频输出', native?.audioOutput ?? '—'),
-              if (native?.requestedOpenSlMode case final mode?) ...[
-                ('OpenSL ES 请求模式', mode.label),
-                (
-                  'OpenSL ES 实际模式',
-                  native?.actualOpenSlMode?.label ??
-                      (native?.audioOutput == null ||
-                              native?.audioOutput == 'opensles'
-                          ? '—'
-                          : '不适用'),
-                ),
-              ],
-              if (native case PlayerPlaybackInformation(
-                audioDecoder: final decoder?,
-              ))
-                (native.encodedAudioOutput ? '音频处理器' : '音频解码器', decoder),
-              if (native?.atmosSource == true)
-                ('音轨格式', 'Dolby Atmos（Dolby Digital Plus）'),
-              if (native?.audioOutputFormat case final format?)
-                ('音频输出格式', format),
-              if (native?.encodedAudioOutput == true)
-                (
-                  '音频传输',
-                  native?.audioOutput == 'apple-joc'
-                      ? 'Apple 系统渲染 JOC'
-                      : '压缩码流透传',
-                )
-              else
-                ('音频已解码', _optionalYes(diagnostics?.hasDecodedAudio)),
+              ('音频已解码', _optionalYes(diagnostics?.hasDecodedAudio)),
             ],
           ),
           (
@@ -416,62 +357,6 @@ String _time(Duration duration) {
   final seconds = duration.inSeconds.clamp(0, 1 << 53);
   String pad(int value) => value.toString().padLeft(2, '0');
   return '${pad(seconds ~/ 3600)}:${pad(seconds ~/ 60 % 60)}:${pad(seconds % 60)}';
-}
-
-String _segmentTime(Duration time) {
-  final ms = time.inMilliseconds % 1000;
-  return ms == 0
-      ? _time(time)
-      : '${_time(time)}.${ms.toString().padLeft(3, '0')}';
-}
-
-List<(String, String)> _skipRows(PlaybackSkipInformation info) {
-  String range(SponsorSegment segment) {
-    final start = _segmentTime(segment.start);
-    final end = _segmentTime(segment.end);
-    if (segment == info.current) return '$start – $end · 当前';
-    if (segment.isOfficial && !info.enabled.contains(segment)) {
-      return '$start – $end · 未启用';
-    }
-    return '$start – $end';
-  }
-
-  // Group multiple ranges of one category in a single row so a large response
-  // does not create hundreds of layout builders on every sample.
-  final rows = <(String, String)>[];
-  if (info.official case final official?) {
-    for (final category in ['intro', 'outro']) {
-      final ranges = official.where((s) => s.category == category).map(range);
-      rows.add((
-        '官方${sponsorCategoryLabel(category)}',
-        ranges.isEmpty ? '—' : ranges.join('\n'),
-      ));
-    }
-  }
-  final community = <String, List<String>>{};
-  for (final segment in info.enabled) {
-    if (segment.isOfficial) continue;
-    (community[segment.category] ??= []).add(range(segment));
-  }
-  if (community.isEmpty) {
-    rows.add((
-      '空降助手',
-      switch (info.sponsorState) {
-        SponsorLoadState.idle => '未查询',
-        SponsorLoadState.disabled => '已关闭',
-        SponsorLoadState.loading => '加载中…',
-        SponsorLoadState.loaded => '无匹配片段',
-        SponsorLoadState.failed => '暂时不可用',
-      },
-    ));
-  }
-  for (final entry in community.entries) {
-    rows.add((
-      '空降助手 · ${sponsorCategoryLabel(entry.key)}',
-      entry.value.join('\n'),
-    ));
-  }
-  return rows;
 }
 
 String _nominalBitrate(int? bandwidth, double? native) => _bitrate(

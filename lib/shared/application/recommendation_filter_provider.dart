@@ -4,9 +4,13 @@ import '../../domain/recommendation_settings.dart';
 import '../../features/settings/application/settings_controller.dart';
 
 final recommendationSettingsProvider = Provider<RecommendationSettings>(
-  (ref) =>
-      ref.watch(savedRecommendationsProvider) ??
-      ref.watch(settingsDefaultsProvider).recommendations,
+  (ref) => ref.watch(
+    settingsControllerProvider.select(
+      (value) =>
+          value.asData?.value.recommendations ??
+          const RecommendationSettings.defaults(),
+    ),
+  ),
 );
 
 final recommendationFilterProvider = Provider<RecommendationFilter>(

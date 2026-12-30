@@ -33,10 +33,7 @@ void main() {
           'https://cdn.example/video.mp4?sign=a%2Bb',
         );
         expect(media.request, same(request));
-        expect(media.receiverDanmaku, isFalse);
-        expect(media.quality, 64);
-        expect(media.duration, const Duration(milliseconds: 12500));
-        expect(media.qualities.map((quality) => quality.quality), [64, 32]);
+        expect(media.receiverResolves, isFalse);
         final query = h.transport.calls.single.queryParameters;
         expect(query['object_id'], episode ? '123' : '170001');
         expect(query['playurl_type'], episode ? '2' : '1');
@@ -45,7 +42,7 @@ void main() {
     );
 
     test(
-      'Bilibili ${episode ? 'PGC' : 'UGC'} retains resolved URL and requests TV metadata',
+      'Bilibili ${episode ? 'PGC' : 'UGC'} uses receiver account and skips TV URL',
       () async {
         final h = _Harness();
         addTearDown(h.api.close);
@@ -56,16 +53,14 @@ void main() {
             cid: '99',
             quality: 80,
           ),
-          includeReceiverDanmaku: true,
+          receiverResolves: true,
           cancellation: RequestCancellation(),
         );
-        expect(
-          media.uri,
-          Uri.parse('https://cdn.example/video.mp4?sign=a%2Bb'),
-        );
-        expect(media.receiverDanmaku, isTrue);
+        expect(media.uri, isNull);
+        expect(media.receiverResolves, isTrue);
         expect(media.aid, episode ? null : '170001');
-        expect(h.transport.calls.single.path, '/x/tv/playurl');
+        expect(h.transport.calls, isEmpty);
+        expect(h.credentialReads, 0);
       },
     );
   }
@@ -82,15 +77,11 @@ void main() {
       for (var i = 0; i < 2; i++) {
         final media = await h.repository.resolve(
           const CastMediaRequest.live(roomId: '8', quality: 400),
-          includeReceiverDanmaku: i == 1,
           cancellation: RequestCancellation(),
         );
         expect(media.uri?.path, '/avc-$extension');
         expect(media.uri?.query, 'sign=a%2Bb&deadline=1');
         expect(media.roomId, '888');
-        expect(media.receiverDanmaku, i == 1);
-        expect(media.quality, 400);
-        expect(media.qualities.map((quality) => quality.quality), [400, 250]);
       }
       final calls = h.transport.calls.where(
         (uri) => uri.path.contains('getRoomPlayInfo'),
@@ -103,15 +94,23 @@ void main() {
   }
 
   test(
-    'a live Bilibili receiver still requires a compatible AVC stream',
+    'live Bilibili receiver gets canonical room even without AVC streams',
     () async {
       final h = _Harness();
       addTearDown(h.api.close);
       h.transport.onlyHevc = true;
+      final media = await h.repository.resolve(
+        const CastMediaRequest.live(roomId: '8', quality: 0),
+        receiverResolves: true,
+        cancellation: RequestCancellation(),
+      );
+      expect(media.uri, isNull);
+      expect(media.receiverResolves, isTrue);
+      expect(media.roomId, '888');
+      expect(h.transport.calls.last.queryParameters['qn'], '0');
       await expectLater(
         h.repository.resolve(
           const CastMediaRequest.live(roomId: '8', quality: 400),
-          includeReceiverDanmaku: true,
           cancellation: RequestCancellation(),
         ),
         throwsA(
@@ -125,9 +124,9 @@ void main() {
     },
   );
 
-  for (final includeReceiverDanmaku in [false, true]) {
+  for (final receiverResolves in [false, true]) {
     test(
-      'offline live room fails before handoff: enhanced=$includeReceiverDanmaku',
+      'offline live room fails before handoff: enhanced=$receiverResolves',
       () async {
         final h = _Harness();
         addTearDown(h.api.close);
@@ -135,7 +134,7 @@ void main() {
         await expectLater(
           h.repository.resolve(
             const CastMediaRequest.live(roomId: '8', quality: 400),
-            includeReceiverDanmaku: includeReceiverDanmaku,
+            receiverResolves: receiverResolves,
             cancellation: RequestCancellation(),
           ),
           throwsA(
@@ -230,9 +229,6 @@ final class _Transport implements ApiTransport {
     }
     if (uri.path == '/x/tv/playurl') {
       return _response({
-        'quality': 64,
-        'timelength': 12500,
-        'accept_quality': [64, 32],
         'durl': [
           {'url': 'https://cdn.example/video.mp4?sign=a%2Bb'},
         ],

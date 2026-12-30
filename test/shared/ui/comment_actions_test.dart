@@ -88,7 +88,7 @@ void main() {
     },
   );
 
-  test('uncertain delete can be retried and ignores a late response after a session change', () async {
+  test('uncertain delete blocks replay and a late response cannot update another session', () async {
     final repo = _Comments(upper: const UserId('7'));
     final provider = videoCommentsControllerProvider('42');
     final container = ProviderContainer(
@@ -106,10 +106,11 @@ void main() {
     final first = controller.deleteComment('10');
     repo.pending!.completeError(const CommentWriteUncertain());
     expect(await first, isFalse);
+    expect(await controller.deleteComment('10'), isFalse);
     expect(repo.writes, ['delete:10']);
+    await controller.load(refresh: true);
     repo.pending = Completer<void>();
     final second = controller.deleteComment('10');
-    expect(repo.writes, ['delete:10', 'delete:10']);
     repo.sessionEpoch++;
     repo.pending!.complete();
     expect(await second, isFalse);
@@ -246,8 +247,6 @@ void main() {
           );
           final avatar = tester.getRect(find.byType(NetworkAvatar));
           final header = tester.getRect(find.byType(CommentAuthorHeader));
-          final list = tester.getRect(find.byType(ListView));
-          expect(header.top - list.top, closeTo(12, .01));
           final author = tester.getRect(find.text(comment.author));
           final metadata = tester.getRect(find.text('IP属地：浙江'));
           final decoration = tester.getRect(
@@ -273,73 +272,6 @@ void main() {
         },
       );
     }
-  }
-
-  for (final (touch, multiline) in [
-    (false, false),
-    (true, false),
-    (true, true),
-  ]) {
-    testWidgets(
-      '${multiline ? 'two-line' : 'single-line'} reply preview stays compact '
-      'on ${touch ? 'touch' : 'desktop'}',
-      (tester) async {
-        final comment = CommentEntry(
-          id: '10',
-          author: '读者',
-          message: '页面放大后，能不能用鼠标拖动？',
-          likeCount: 2,
-          upReplied: true,
-          replyCount: 4,
-          replies: [
-            CommentEntry(
-              id: '11',
-              author: '作者',
-              message: multiline ? '鼠标中键平移？\n我也想知道。' : '鼠标中键平移？',
-              isUpAuthor: true,
-            ),
-          ],
-        );
-        await _mount(
-          tester,
-          _Comments(root: comment),
-          width: 373,
-          touch: touch,
-        );
-
-        final replyCount = find.text('共 4 条回复 ›');
-        final card = tester.getRect(
-          find.ancestor(of: replyCount, matching: find.byType(Container)).first,
-        );
-        final content = tester.getRect(find.byType(CommentRichContent).last);
-        final replyButton = tester.getRect(
-          find.widgetWithIcon(TextButton, BiliIcons.reply),
-        );
-        final menuButtons = find.byType(CommentMoreButton);
-        final previewMenu = tester.getRect(menuButtons.last);
-
-        expect(card.top - replyButton.bottom, closeTo(2, .01));
-        expect(content.top - card.top, closeTo(10, .01));
-        expect(previewMenu.top, closeTo(content.top, .01));
-        expect(previewMenu.size, const Size(32, 24));
-        if (touch) {
-          expect(tester.getSize(menuButtons.first).height, 48);
-        }
-        final gapAfterContent =
-            tester.getTopLeft(replyCount).dy - content.bottom;
-        if (multiline) {
-          expect(content.height, greaterThan(previewMenu.height));
-          expect(gapAfterContent, closeTo(4, .01));
-        } else {
-          expect(content.height, lessThanOrEqualTo(previewMenu.height));
-          expect(gapAfterContent, inInclusiveRange(4, 8));
-        }
-
-        await tester.tap(menuButtons.last);
-        await tester.pumpAndSettle();
-        expect(find.text('复制全部'), findsOneWidget);
-      },
-    );
   }
 
   testWidgets('owner can pin roots, unpin and delete only after confirmation', (
@@ -638,12 +570,10 @@ class _Comments extends Fake implements CommentModerationRepository {
   @override
   Future<CommentPage> replies(
     String oid,
-    CommentEntry thread,
+    String rootId,
     int page,
-    RequestCancellation cancellation, {
-    required CommentSort? sort,
-    String? cursor,
-  }) async => CommentPage(items: root.replies, hasMore: false, upperId: upper);
+    RequestCancellation cancellation,
+  ) async => CommentPage(items: root.replies, hasMore: false, upperId: upper);
   @override
   Future<void> delete(
     String oid,

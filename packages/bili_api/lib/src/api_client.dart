@@ -5,14 +5,8 @@ import 'dart:isolate';
 import 'dart:math';
 import 'dart:typed_data';
 
-import 'clients/recommendation_report_client.dart';
 import 'cookies.dart';
-import 'grpc/client.dart';
-import 'grpc/identity.dart';
-import 'grpc/proto.dart';
-import 'grpc/transport.dart';
 import 'decoding/pgc_season_decoder.dart';
-import 'decoding/web_channel_directory.dart';
 import 'models.dart';
 import 'models/popular_models.dart';
 import 'models/dynamic_composer_models.dart';
@@ -22,7 +16,6 @@ import 'mappers/dash_audio_parser.dart';
 import 'mappers/web_comment_target.dart';
 import 'transport.dart';
 import 'wbi.dart';
-import 'video_identifiers.dart';
 import 'app_profile.dart';
 import 'risk_control.dart';
 import 'web_device_context.dart';
@@ -48,9 +41,6 @@ abstract interface class ApiSessionProvider {
 final class BiliApiClient {
   BiliApiClient({
     ApiTransport? transport,
-    ApiGrpcTransport? grpcTransport,
-    ApiGrpcIdentity? Function()? grpcIdentity,
-    void Function(String accessToken)? onGrpcAuthenticationFailure,
     ApiSessionProvider? sessionProvider,
     ApiCookieJar? cookieJar,
     this.onCookiesChanged,
@@ -67,23 +57,10 @@ final class BiliApiClient {
        _sessionProvider = sessionProvider,
        cookieJar = cookieJar ?? ApiCookieJar(),
        _clock = clock ?? DateTime.now,
-       _danmakuDecoder = danmakuDecoder,
-       _pgcSeasonDecoder = pgcSeasonDecoder ?? _decodePgcInIsolate {
-    _grpc = GrpcClient(
-      grpcIdentity,
-      grpcTransport,
-      _clock,
-      _riskControl,
-      onAuthenticationFailure: onGrpcAuthenticationFailure,
-    );
-  }
+       _danmakuDecoder = danmakuDecoder ?? _decodeInIsolate,
+       _pgcSeasonDecoder = pgcSeasonDecoder ?? _decodePgcInIsolate;
 
   final ApiTransport _transport;
-  late final recommendationReports = RecommendationReportClient(
-    _transport,
-    cookieJar,
-    _clock,
-  );
   final bool _ownsTransport;
   final ApiSessionProvider? _sessionProvider;
   final ApiCookieJar cookieJar;
@@ -92,37 +69,6 @@ final class BiliApiClient {
   final Future<Map<String, String>?> Function()? loadWebDevice;
   final Future<void> Function(Map<String, String>)? saveWebDevice;
   final _riskControl = ApiRiskControl();
-  late final GrpcClient _grpc;
-  bool get hasGrpcIdentity => _grpc.available;
-  String get messageDeviceId => _messageDeviceId;
-
-  Future<ProtoMessage?> requestGrpc(
-    String path,
-    String endpoint,
-    ProtoWriter request, {
-    ApiRequestContext? context,
-    String? expectedMid,
-  }) {
-    final active = boundedReadContext(context);
-    final epoch = _sessionProvider?.sessionEpoch;
-    return _grpc.request(
-      path,
-      endpoint,
-      request,
-      context: active,
-      expectedMid: expectedMid,
-      device: () => appDeviceInfo(context: active),
-      checkContext: () => _checkDecodeContext(
-        active,
-        epoch,
-        active.deadline!,
-        endpoint: endpoint,
-      ),
-      sessionId: _appSessionId,
-      traceId: '${_appRandomHex(16)}:${_appRandomHex(8)}:0:0',
-    );
-  }
-
   late final _webDevice = WebDeviceContext(
     transport: _transport,
     cookies: cookieJar,
@@ -166,7 +112,7 @@ final class BiliApiClient {
   }
 
   final DateTime Function() _clock;
-  final Future<List<ApiDanmakuItem>> Function(Uint8List)? _danmakuDecoder;
+  final Future<List<ApiDanmakuItem>> Function(Uint8List) _danmakuDecoder;
   final Future<ApiPgcSeason> Function(Uint8List) _pgcSeasonDecoder;
   _WbiKeyFlight? _wbiInFlight;
   WbiSigner? _wbi;
@@ -174,7 +120,7 @@ final class BiliApiClient {
 
   static final _api = Uri.https('api.bilibili.com', '/');
   static final _passport = Uri.https('passport.bilibili.com', '/');
-  static const _initialReadAttemptTimeout = Duration(seconds: 2);
+  static const _readAttemptTimeout = Duration(seconds: 2);
   static const _messageSendPath = '/web_im/v1/web_im/send_msg';
   // Reuse one Web IM device ID for all sends from this client.
   late final String _messageDeviceId = [
@@ -239,9 +185,9 @@ final class BiliApiClient {
     if (_transport is! ApiHeadTransport) return null;
     final uri = Uri.https('www.bilibili.com', '/read/cv$id/');
     final remaining = deadline.difference(_clock());
-    final limit = remaining < _initialReadAttemptTimeout
+    final limit = remaining < _readAttemptTimeout
         ? remaining
-        : _initialReadAttemptTimeout;
+        : _readAttemptTimeout;
     try {
       final response = await _readAttempt(
         uri,
@@ -311,7 +257,6 @@ final class BiliApiClient {
   }
 
   void close() {
-    _grpc.close();
     if (prepareWebRequests) _webDevice.close();
     _wbiInFlight?.cancellation.cancel();
     if (_ownsTransport && _transport is DioApiTransport) {
@@ -366,7 +311,6 @@ final class BiliApiClient {
     String path,
     Map<String, String> parameters, {
     required String endpoint,
-    ApiAppProfile profile = ApiAppProfile.phone,
     required String buvid,
     String? accessToken,
     String? appAccountMid,
@@ -375,8 +319,6 @@ final class BiliApiClient {
   }) async {
     const feedPaths = {
       '/x/v2/feed/index',
-      '/x/v2/feed/index/story',
-      '/x/v2/view',
       '/x/feed/dislike',
       '/x/feed/dislike/cancel',
     };
@@ -385,36 +327,14 @@ final class BiliApiClient {
       '/x/passport-tv-login/qrcode/poll',
     };
     final passport = passportPaths.contains(path);
-    final sessionRead =
-        path == '/x/passport-login/oauth2/info' ||
-        path == '/x/passport-login/timestamp';
-    final sessionWrite =
-        path == '/x/passport-login/oauth2/refresh_token' ||
-        path == '/x/passport-login/confirm/refresh';
-    final session = sessionRead || sessionWrite;
-    final favorite = path == '/x/v3/fav/resource/batch-deal';
-    final triple = path == '/x/v2/view/like/triple';
-    final videoAction =
-        favorite ||
-        triple ||
-        path == '/x/v2/view/like' ||
-        path == '/x/v2/view/coin/add';
-    final heartbeat = path == '/x/report/heartbeat/mobile';
-    final history = path == '/x/v2/history/report';
-    if (!passport &&
-        !session &&
-        !videoAction &&
-        !heartbeat &&
-        !history &&
-        !feedPaths.contains(path)) {
+    if (!passport && !feedPaths.contains(path)) {
       throw ArgumentError('Unsupported App destination');
     }
     if (!RegExp(r'^[A-Za-z0-9_-]{16,128}$').hasMatch(buvid)) {
       throw ArgumentError('Invalid App device identity');
     }
     final feedback = path.startsWith('/x/feed/dislike');
-    if ((feedback || videoAction || heartbeat || history) &&
-        (accessToken == null || accessToken.isEmpty)) {
+    if (feedback && (accessToken == null || accessToken.isEmpty)) {
       throw ApiFailure(ApiFailureCategory.authentication, endpoint);
     }
     if (appAccountMid != null &&
@@ -434,44 +354,31 @@ final class BiliApiClient {
     check();
     final device = deviceInfo ?? await appDeviceInfo(context: active);
     check();
-    final signed = passport
-        ? profile.signQr(parameters, _clock())
-        : profile.sign({
-            ...parameters,
-            if (accessToken != null && accessToken.isNotEmpty)
-              'access_key': accessToken,
-          }, _clock());
+    final signed = AppProfile.sign({
+      ...parameters,
+      if (accessToken != null && accessToken.isNotEmpty)
+        'access_key': accessToken,
+    }, _clock());
     final headers = {
       'Accept': 'application/json',
-      'User-Agent': profile.userAgentFor(device),
+      'User-Agent': AppProfile.userAgentFor(device),
       'buvid': buvid,
-      'app-key': profile.appKeyHeader,
+      'app-key': 'android_hd',
       'env': 'prod',
-      if (videoAction || history) ...{
-        'referer': 'https://www.bilibili.com/',
-        'x-bili-aurora-zone': 'sh001',
-        if (appAccountMid != null) ...appAccountHeaders(appAccountMid),
-      } else if (path == '/x/v2/feed/index' ||
-          path == '/x/v2/feed/index/story' ||
-          path == '/x/v2/view' ||
-          feedback && parameters.containsKey('spmid'))
-        ...ApiAppProfile.recommendationHeaders(
+      if (path == '/x/v2/feed/index')
+        ...AppProfile.recommendationHeaders(
           appAccountMid,
           sessionId: _appSessionId,
           traceId: '${_appRandomHex(16)}:${_appRandomHex(8)}:0:0',
         ),
     };
     final uri = Uri.https(
-      passport || session
-          ? 'passport.bilibili.com'
-          : heartbeat || history || favorite
-          ? 'api.bilibili.com'
-          : 'app.bilibili.com',
+      passport ? 'passport.bilibili.com' : 'app.bilibili.com',
       path,
     );
     _riskControl.check(uri, endpoint, epoch, _clock());
     ApiHttpResponse response;
-    if (passport || sessionWrite || videoAction || heartbeat || history) {
+    if (passport) {
       final transport = _transport;
       if (transport is! ApiFormTransport) {
         throw ApiFailure(ApiFailureCategory.unavailable, endpoint);
@@ -497,11 +404,7 @@ final class BiliApiClient {
         headers,
         active,
         epoch,
-        maxAttempts: feedback
-            ? 1
-            : sessionRead
-            ? 2
-            : 3,
+        maxAttempts: feedback ? 1 : 3,
         readOnly: !feedback,
         maxBytes: 2 * 1024 * 1024,
       );
@@ -535,10 +438,7 @@ final class BiliApiClient {
       }
     }
     final value = _decodeJson(response, endpoint);
-    // A triple needs the individual outcomes and actual coin increment.
-    return (videoAction && !triple) || heartbeat || history || value == null
-        ? const {}
-        : _map(value, endpoint);
+    return value == null ? const {} : _map(value, endpoint);
   }
 
   /// Passport login responses retain explicit captcha and verification states.
@@ -548,7 +448,6 @@ final class BiliApiClient {
     Map<String, String> parameters, {
     required String buvid,
     required String endpoint,
-    required ApiAppProfile profile,
     bool post = true,
     String? referer,
     ApiRequestContext? context,
@@ -586,14 +485,14 @@ final class BiliApiClient {
       'Accept': 'application/json',
       'User-Agent': device == null
           ? webUserAgent
-          : profile.userAgentFor(device),
+          : AppProfile.userAgentFor(device),
       // This Web registration endpoint chooses Geetest 4 when given App buvid
       // headers. Like the reference flow, request its Web/fullpage registration
       // separately, then use that registration's token for the signed SMS form.
       if (!isCaptchaRegistration) ...{
         'buvid': buvid,
         'env': 'prod',
-        'app-key': profile.appKeyHeader,
+        'app-key': 'android_hd',
         'x-bili-trace-id': '${_appRandomHex(16)}:${_appRandomHex(8)}:0:0',
         'x-bili-aurora-eid': '',
         'x-bili-aurora-zone': '',
@@ -613,7 +512,7 @@ final class BiliApiClient {
               uri,
               fields: isCaptchaRegistration
                   ? parameters
-                  : profile.sign(parameters, _clock()),
+                  : AppProfile.sign(parameters, _clock()),
               headers: headers,
               timeout: budget,
               cancellation: active.cancellation,
@@ -673,13 +572,10 @@ final class BiliApiClient {
       Uri.https(
         'api.bilibili.com',
         '/x/tv/playurl',
-        ApiAppProfile.hd.sign(parameters, _clock()),
+        AppProfile.sign(parameters, _clock()),
       ),
       endpoint,
-      {
-        'Accept': 'application/json',
-        'User-Agent': ApiAppProfile.hd.userAgentFor(const AppDeviceInfo()),
-      },
+      const {'Accept': 'application/json', 'User-Agent': AppProfile.userAgent},
       active,
       epoch,
       maxAttempts: 2,
@@ -794,8 +690,6 @@ final class BiliApiClient {
     if (!const {
       '/x/web-interface/archive/like',
       '/x/web-interface/coin/add',
-      '/x/gaia-vgate/v1/register',
-      '/x/gaia-vgate/v1/validate',
       '/x/v3/fav/resource/deal',
       '/x/v3/fav/resource/batch-deal',
       '/x/v3/fav/folder/del',
@@ -807,10 +701,8 @@ final class BiliApiClient {
       '/x/v3/fav/folder/edit',
       '/x/v2/history/toview/add',
       '/x/v2/history/toview/del',
-      '/x/v2/history/toview/clear',
       '/x/v2/history/delete',
       '/x/v2/history/clear',
-      '/x/v2/history/report',
       '/x/web-interface/feedback/dislike',
       '/x/web-interface/feedback/dislike/cancel',
       '/x/click-interface/web/heartbeat',
@@ -835,31 +727,6 @@ final class BiliApiClient {
       throw ArgumentError('Unsupported mutation');
     }
     return _submitForm(_api.replace(path: path), endpoint, fields, context);
-  }
-
-  Future<Object?> submitVideoCoinForm(
-    Map<String, String> fields, {
-    required bool captureChallenge,
-    String? tripleBvid,
-    String? verifiedToken,
-    ApiRequestContext? context,
-  }) {
-    if (tripleBvid != null) _validateBvid(tripleBvid);
-    return _submitForm(
-      _api.replace(
-        path: tripleBvid == null
-            ? '/x/web-interface/coin/add'
-            : '/x/web-interface/archive/like/triple',
-        queryParameters: verifiedToken == null
-            ? null
-            : {'token': verifiedToken, 'gaia_vtoken': verifiedToken},
-      ),
-      tripleBvid == null ? 'video_coin' : 'video_triple',
-      {...fields, 'tk': ?verifiedToken},
-      context,
-      videoBvid: tripleBvid,
-      captureCoinChallenge: captureChallenge && verifiedToken == null,
-    );
   }
 
   /// Reports profile fields through the space site's legacy status envelope.
@@ -934,6 +801,7 @@ final class BiliApiClient {
   }) {
     if (!const {
       _messageSendPath,
+      '/session_svr/v1/session_svr/update_ack',
       '/session_svr/v1/session_svr/set_top',
       '/session_svr/v1/session_svr/remove_session',
       '/link_setting/v1/link_setting/set_msg_dnd',
@@ -967,69 +835,6 @@ final class BiliApiClient {
     );
   }
 
-  /// Opening these first pages can advance the server's last-view time.
-  /// A lost GET response is not safe to replay.
-  Future<Map<String, Object?>> openMessageList(
-    String path,
-    String endpoint, {
-    Map<String, String>? query,
-    ApiRequestContext? context,
-  }) async {
-    const fans = '/x/relation/followers/Unread/detail';
-    if (!const {
-      fans,
-      '/x/msgfeed/like',
-      '/x/msgfeed/reply',
-      '/x/msgfeed/at',
-    }.contains(path)) {
-      throw ArgumentError('Invalid message list');
-    }
-    final response = await _request(
-      Uri.https('api.bilibili.com', path, query),
-      endpoint,
-      context,
-      maxAttempts: 1,
-      readOnly: false,
-      referer: path == fans
-          ? 'https://www.bilibili.com/h5/follow/newFans'
-          : 'https://message.bilibili.com/',
-    );
-    return _map(_decodeJson(response, endpoint), endpoint);
-  }
-
-  /// WBI key acquisition is read-only. The signed GET changes the read
-  /// cursor, so it must never go through the retrying WBI read pipeline.
-  Future<void> acknowledgeSession(
-    Map<String, String> fields, {
-    ApiRequestContext? context,
-  }) async {
-    const endpoint = 'message_mark_read';
-    final uri = Uri.https(
-      'api.vc.bilibili.com',
-      '/session_svr/v1/session_svr/update_ack',
-    );
-    final active = boundedReadContext(context);
-    final csrf = _mutationCredentials(uri, endpoint).csrf;
-    final query = await _signed({
-      ...fields,
-      'csrf': csrf,
-      'csrf_token': csrf,
-    }, active);
-    if (active.sessionEpoch != _sessionProvider?.sessionEpoch ||
-        csrf != _mutationCredentials(uri, endpoint).csrf) {
-      throw const ApiFailure(ApiFailureCategory.cancelled, endpoint);
-    }
-    final response = await _request(
-      uri.replace(queryParameters: query),
-      endpoint,
-      active,
-      maxAttempts: 1,
-      readOnly: false,
-      referer: 'https://message.bilibili.com/',
-    );
-    _decodeJson(response, endpoint);
-  }
-
   /// The message site's read acknowledgement uses a single authenticated GET.
   Future<void> acknowledgeSystemNotifications(
     String cursor, {
@@ -1045,7 +850,14 @@ final class BiliApiClient {
     // but never replay an uncertain acknowledgement.
     final response = await _request(
       uri.replace(
-        queryParameters: {'cursor': cursor, 'csrf': credentials.csrf},
+        queryParameters: {
+          'cursor': cursor,
+          'has_up': '0',
+          'build': '0',
+          'mobi_app': 'web',
+          'csrf': credentials.csrf,
+          'csrf_token': credentials.csrf,
+        },
       ),
       endpoint,
       context,
@@ -1215,8 +1027,6 @@ final class BiliApiClient {
     Map<String, Object?>? jsonBody,
     ({Uint8List bytes, String mimeType})? upload,
     Map<String, String>? wbiParameters,
-    bool captureCoinChallenge = false,
-    String? videoBvid,
   }) async {
     final live = uri.host == 'api.live.bilibili.com';
     final message = uri.host == 'api.vc.bilibili.com';
@@ -1267,8 +1077,6 @@ final class BiliApiClient {
             ? 'https://live.bilibili.com/'
             : space
             ? 'https://space.bilibili.com/${fields['mid']}/'
-            : videoBvid != null
-            ? 'https://www.bilibili.com/video/$videoBvid'
             : 'https://www.bilibili.com/',
         'Origin': message
             ? 'https://message.bilibili.com'
@@ -1315,10 +1123,6 @@ final class BiliApiClient {
       throw ApiFailure(ApiFailureCategory.timeout, endpoint);
     }
     check();
-    if (captureCoinChallenge) {
-      final challenge = ApiVideoCoinChallenge.fromResponse(response);
-      if (challenge != null) throw challenge;
-    }
     _riskControl.inspect(uri, endpoint, response, epoch, _clock());
     if (response.statusCode < 200 || response.statusCode >= 300) {
       throw ApiFailure(
@@ -1433,7 +1237,9 @@ final class BiliApiClient {
     ApiRequestContext? context,
   }) async {
     _validateCommentId(aid);
-    _validateCommentCursor(cursor);
+    if (cursor != null && (cursor.isEmpty || cursor.length > 4096)) {
+      throw ArgumentError.value(cursor, 'cursor');
+    }
     const endpoint = 'video_comments';
     final data = await _wbiJson(
       '/x/v2/reply/wbi/main',
@@ -1454,37 +1260,22 @@ final class BiliApiClient {
       endpoint,
       includePinned: cursor == null,
     );
-    return _commentCursorPage(data, items, endpoint);
-  }
-
-  static void _validateCommentCursor(String? cursor) {
-    if (cursor != null && (cursor.isEmpty || cursor.length > 4096)) {
-      throw ArgumentError.value(cursor, 'cursor');
-    }
-  }
-
-  ApiCommentPage _commentCursorPage(
-    Map<String, Object?> data,
-    List<ApiVideoComment> items,
-    String endpoint, {
-    int? totalCount,
-  }) {
     final paging = _map(data['cursor'], endpoint);
     final isEnd = _bool(paging['is_end']);
     if (isEnd == null) {
-      throw ApiFailure(ApiFailureCategory.protocol, endpoint);
+      throw const ApiFailure(ApiFailureCategory.protocol, endpoint);
     }
     final hasMore = !isEnd && items.isNotEmpty;
     final next = _optionalMap(paging['pagination_reply'])?['next_offset'];
     if (hasMore && (next is! String || next.isEmpty || next.length > 4096)) {
-      throw ApiFailure(ApiFailureCategory.protocol, endpoint);
+      throw const ApiFailure(ApiFailureCategory.protocol, endpoint);
     }
     return ApiCommentPage(
       List.unmodifiable(items),
       upperMid: _userMid(_commentMap(data['upper'])['mid']),
       hasMore: hasMore,
       nextCursor: hasMore ? next as String : null,
-      totalCount: totalCount ?? _count(paging['all_count']),
+      totalCount: _count(paging['all_count']),
     );
   }
 
@@ -1621,90 +1412,6 @@ final class BiliApiClient {
     return root;
   }
 
-  static const _commentPageSize = 20;
-
-  /// Ordinary thread browsing. Message jumps use [getVideoReplies] in the
-  /// original forward page order so the addressed page stays meaningful.
-  Future<ApiCommentPage> getVideoRepliesByCursor(
-    String aid,
-    String rootId, {
-    required ApiCommentSort sort,
-    required int replyCount,
-    String? cursor,
-    int commentType = 1,
-    ApiRequestContext? context,
-  }) async {
-    _validateCommentCursor(cursor);
-    if (sort == ApiCommentSort.latest) {
-      // Both Web time modes return oldest first. Start at the tail and walk
-      // backwards, correcting a stale preview count once on the first read.
-      int lastPage(int count) => max(0, count - 1) ~/ _commentPageSize + 1;
-      var page = cursor == null ? lastPage(replyCount) : int.tryParse(cursor);
-      if (page == null || page < 1) throw ArgumentError.value(cursor, 'cursor');
-      final active = boundedReadContext(context);
-      final budget = _ReadAttemptBudget();
-      Future<ApiCommentPage> read(int number) => _comments(
-        aid,
-        number,
-        rootId: rootId,
-        commentType: commentType,
-        context: active,
-        attemptBudget: budget,
-      );
-      var result = await read(page);
-      final tail = lastPage(result.totalCount ?? replyCount);
-      if (cursor == null && page != tail) {
-        page = tail;
-        result = await read(page);
-      }
-      final hasMore = page > 1 && result.items.isNotEmpty;
-      return ApiCommentPage(
-        List.unmodifiable(result.items.reversed),
-        upperMid: result.upperMid,
-        totalCount: result.totalCount,
-        hasMore: hasMore,
-        nextCursor: hasMore ? '${page - 1}' : null,
-      );
-    }
-
-    _validateCommentId(aid);
-    _validateCommentId(rootId);
-    _validateCommentType(commentType);
-    const endpoint = 'video_replies';
-    final data = await _json(
-      _api.replace(
-        path: '/x/v2/reply/detail',
-        queryParameters: {
-          'oid': aid,
-          'type': '$commentType',
-          'root': rootId,
-          'mode': '3',
-          'ps': '$_commentPageSize',
-          'pagination_str': jsonEncode({'offset': cursor ?? ''}),
-        },
-      ),
-      endpoint,
-      context,
-    );
-    final root = _map(data['root'], endpoint);
-    if (_id(root['rpid_str'] ?? root['rpid'], endpoint) != rootId ||
-        _id(root['oid_str'] ?? root['oid'], endpoint) != aid ||
-        _requiredInt(root['type'], endpoint) != commentType) {
-      throw const ApiFailure(ApiFailureCategory.protocol, endpoint);
-    }
-    final items = _commentPageItems(
-      {'upper': data['upper'], 'replies': root['replies']},
-      endpoint,
-      includePinned: false,
-    );
-    return _commentCursorPage(
-      data,
-      items,
-      endpoint,
-      totalCount: _count(root['rcount']),
-    );
-  }
-
   Future<ApiCommentPage> getVideoReplies(
     String aid,
     String rootId, {
@@ -1726,7 +1433,6 @@ final class BiliApiClient {
     String? rootId,
     int commentType = 1,
     ApiRequestContext? context,
-    _ReadAttemptBudget? attemptBudget,
   }) async {
     _validateCommentId(aid);
     _validateCommentType(commentType);
@@ -1740,7 +1446,7 @@ final class BiliApiClient {
           'oid': aid,
           'type': '$commentType',
           'pn': '$page',
-          'ps': '$_commentPageSize',
+          'ps': '20',
           'root': ?rootId,
           if (rootId == null) 'sort': sort == ApiCommentSort.hot ? '1' : '0',
           if (rootId == null) 'nohot': '1',
@@ -1748,7 +1454,6 @@ final class BiliApiClient {
       ),
       endpoint,
       context,
-      attemptBudget: attemptBudget,
     );
     final items = _commentPageItems(
       data,
@@ -1850,7 +1555,6 @@ final class BiliApiClient {
           .map((v) => _commentImage(_commentMap(v)['img_src']))
           .whereType<Uri>(),
     );
-    final links = _commentMap(content['jump_url']).entries.take(100);
     final location = _text(
       _commentMap(entry['reply_control'])['location'],
     )?.trim();
@@ -1909,9 +1613,8 @@ final class BiliApiClient {
             e.key: _commentImage(_commentMap(e.value)['url'])!,
       }),
       mentionedUsers: _commentMentionedUsers(content),
-      hasGoodsLink: links.any(_isGoodsLink),
       linkTitles: Map.unmodifiable({
-        for (final entry in links)
+        for (final entry in _commentMap(content['jump_url']).entries.take(100))
           if (_commentMap(entry.value)['title'] case final String title)
             if (entry.key.isNotEmpty &&
                 entry.key.length <= 2048 &&
@@ -1945,22 +1648,6 @@ final class BiliApiClient {
       publishedAt: _publishedAt(entry['ctime']),
       ipLocation: location?.isNotEmpty == true ? location : null,
     );
-  }
-
-  // Web replies can include the same product metadata as reply Url.Extra.
-  // A normal search or video link can also have an extra object.
-  static bool _isGoodsLink(MapEntry<String, Object?> entry) {
-    if (entry.key.startsWith('https://gaoneng.bilibili.com/tetris')) {
-      return true;
-    }
-    final link = _commentMap(entry.value);
-    final extra = _commentMap(link['extra']);
-    final id = extra['goods_item_id'] ?? extra['goodsItemId'];
-    final cache =
-        extra['goods_prefetched_cache'] ?? extra['goodsPrefetchedCache'];
-    return _int(extra['goods_cm_control'] ?? extra['goodsCmControl']) == 1 ||
-        (_int(id) ?? 0) > 0 ||
-        cache is String && cache.trim().isNotEmpty;
   }
 
   static Map<String, String> _commentMentionedUsers(
@@ -2522,60 +2209,6 @@ final class BiliApiClient {
     return _recommendedPage(data, page + 1);
   }
 
-  Uri get _videoCoverCardsUri => _api.replace(path: '/x/article/cards');
-
-  Duration get videoCover43Cooldown => _riskControl.remaining(
-    _videoCoverCardsUri,
-    _sessionProvider?.sessionEpoch,
-    _clock(),
-  );
-
-  Future<Map<String, Uri>> getVideoCover43Urls(
-    Iterable<String> bvids, {
-    ApiRequestContext? context,
-  }) async {
-    const endpoint = 'video_covers_43';
-    const maxBytes = 512 * 1024;
-    final requested = bvids.toSet();
-    if (requested.isEmpty) return const {};
-    if (requested.length > 30 ||
-        requested.any((id) => !RegExp(r'^BV[0-9A-Za-z]{10}$').hasMatch(id))) {
-      throw ArgumentError('Expected up to 30 valid BV IDs');
-    }
-    final limit = _clock().add(const Duration(seconds: 2));
-    final deadline = context?.deadline;
-    final response = await _request(
-      _videoCoverCardsUri.replace(
-        queryParameters: {'ids': requested.join(',')},
-      ),
-      endpoint,
-      ApiRequestContext(
-        cancellation: context?.cancellation,
-        sessionEpoch: context?.sessionEpoch,
-        deadline: deadline != null && deadline.isBefore(limit)
-            ? deadline
-            : limit,
-      ),
-      maxAttempts: 1,
-      maxBytes: maxBytes,
-      includeWebIdentity: false,
-    );
-    if (response.body.length > maxBytes) {
-      throw const ApiFailure(ApiFailureCategory.protocol, endpoint);
-    }
-    final value = _decodeJson(response, endpoint);
-    if (value == null) return const {};
-    final covers = <String, Uri>{};
-    for (final entry in _map(value, endpoint).values) {
-      final card = _optionalMap(entry);
-      final id = _string(card?['bvid']);
-      if (id == null || !requested.contains(id)) continue;
-      final cover = _cover43Uri(card?['cover43']);
-      if (cover != null) covers[id] = cover;
-    }
-    return Map.unmodifiable(covers);
-  }
-
   /// Uses the desktop client's Web profile; [freshIndex] starts at zero.
   /// Later first-page requests refresh, while [loadMore] selects pagination.
   Future<ApiPage<ApiVideoSummary>> getDesktopRecommended({
@@ -2594,140 +2227,13 @@ final class BiliApiClient {
         'fresh_type': freshIndex == 0 ? '0' : (loadMore ? '4' : '3'),
         'x_num': '3',
         'y_num': '4',
+        'pc_wx_install': '0',
+        'pc_wx_gm_install': '0',
       },
       'recommended',
       context,
     );
     return _recommendedPage(data, freshIndex + 1);
-  }
-
-  Future<ApiPage<ApiVideoSummary>> getDesktopFeatured({
-    required int batch,
-    bool refresh = false,
-    ApiRequestContext? context,
-  }) async {
-    if (batch < 1) throw ArgumentError.value(batch, 'batch');
-    final data = await _wbiJson(
-      '/x/web-interface/wbi/index/top/feed/rcmd',
-      {
-        'plat': '1',
-        'ps': '10',
-        'feed_version': 'CLIENT_SELECTED',
-        'fresh_idx': '$batch',
-        'fresh_type': batch > 1
-            ? '4'
-            : refresh
-            ? '3'
-            : '0',
-        'web_location': 'bilibili-electron',
-      },
-      'desktop_featured',
-      context,
-    );
-    return _featuredPage(data, mobile: false);
-  }
-
-  Future<ApiPage<ApiVideoSummary>> getStoryFeatured({
-    required int batch,
-    ApiAppProfile profile = ApiAppProfile.phone,
-    required String buvid,
-    String? accessToken,
-    String? appAccountMid,
-    String? aid,
-    String? bvid,
-    String? cid,
-    String? trackId,
-    int from = 6,
-    String fromSpmid = '',
-    String spmid = 'main.ugc-video-detail-vertical.0.0',
-    int requestFrom = 0,
-    String goto = '',
-    String storyParam = '',
-    ApiRequestContext? context,
-  }) async {
-    if (batch < 1) throw ArgumentError.value(batch, 'batch');
-    final active = boundedReadContext(context);
-    final device = await appDeviceInfo(context: active);
-    final data = await requestAppJson(
-      '/x/v2/feed/index/story',
-      {
-        'display_id': '$batch',
-        'pull': batch == 1 ? '1' : '0',
-        'request_from': '$requestFrom',
-        // The current feed never requests a refresh pinned to the playing card.
-        'contain': 'false',
-        'story_param': storyParam,
-        'goto': batch == 1 ? goto : '',
-        if (batch == 1) ...{
-          'from': '$from',
-          'from_spmid': fromSpmid,
-          'spmid': spmid,
-        },
-        'build': profile.build,
-        'mobi_app': profile.mobiApp,
-        'platform': 'android',
-        'network': device.network,
-        'statistics': profile.statistics,
-        'aid': ?aid,
-        'bvid': ?bvid,
-        'cid': ?cid,
-        'trackid': ?trackId,
-      },
-      endpoint: 'story_featured',
-      profile: profile,
-      buvid: buvid,
-      accessToken: accessToken,
-      appAccountMid: appAccountMid,
-      deviceInfo: device,
-      context: active,
-    );
-    return _featuredPage(data, mobile: true);
-  }
-
-  ApiPage<ApiVideoSummary> _featuredPage(
-    Map<String, Object?> data, {
-    required bool mobile,
-  }) {
-    final endpoint = mobile ? 'story_featured' : 'desktop_featured';
-    final raw = _list(data[mobile ? 'items' : 'item'], endpoint);
-    if (raw.length > 100) {
-      throw ApiFailure(ApiFailureCategory.protocol, endpoint);
-    }
-    final items = <ApiVideoSummary>[];
-    for (final entry in raw.whereType<Map<String, Object?>>()) {
-      final kind = mobile ? entry['card_goto'] ?? entry['goto'] : entry['goto'];
-      if (!(kind == 'av' || mobile && kind == 'vertical_av') ||
-          entry['ad_info'] != null ||
-          entry['is_ad'] == true ||
-          entry['is_ad'] == 1) {
-        continue;
-      }
-      final args =
-          _optionalMap(entry['player_args']) ?? const <String, Object?>{};
-      final aid = _userMid(
-        mobile ? args['aid'] ?? entry['param'] : entry['id'],
-      );
-      final id =
-          _string(entry['bvid']) ??
-          (aid == null ? null : VideoIdentifiers.bvidFromAid(aid));
-      final cid = _userMid(mobile ? args['cid'] : entry['cid']);
-      if (id == null ||
-          !RegExp(r'^BV[0-9a-zA-Z]{10}$').hasMatch(id) ||
-          (!mobile && cid == null) ||
-          (_string(entry['title']) ?? '').trim().isEmpty) {
-        continue;
-      }
-      items.add(
-        _videoSummary({
-          ...entry,
-          'bvid': id,
-          'aid': aid,
-          'cid': cid,
-          if (mobile) 'pic': entry['cover'],
-        }, endpoint),
-      );
-    }
-    return ApiPage(List.unmodifiable(items), hasMore: raw.isNotEmpty);
   }
 
   ApiPage<ApiVideoSummary> _recommendedPage(
@@ -2747,18 +2253,6 @@ final class BiliApiClient {
     );
   }
 
-  Future<List<({String id, String name})>> getVideoRegions({
-    ApiRequestContext? context,
-  }) async {
-    const endpoint = 'video_regions';
-    final data = await _json(WebChannelDirectory.uri, endpoint, context);
-    return WebChannelDirectory.decode(
-      data,
-      orderKey: 'channel_list.sort',
-      endpoint: endpoint,
-    );
-  }
-
   Future<ApiPage<ApiVideoSummary>> getRegionalVideos({
     required String categoryId,
     int page = 1,
@@ -2767,30 +2261,24 @@ final class BiliApiClient {
     if ((int.tryParse(categoryId) ?? 0) < 1 || page < 1) {
       throw ArgumentError('Invalid region input');
     }
-    const endpoint = 'regional_videos';
-    final Map<String, Object?> data;
-    try {
-      data = await _wbiJson(
-        '/x/web-interface/region/feed/rcmd',
-        {
-          'from_region': categoryId,
-          'display_id': '$page',
-          'request_cnt': '15',
-          'device': 'web',
-          'plat': '30',
-        },
-        endpoint,
-        context,
-      );
-    } on ApiFailure catch (failure) {
-      if (failure.businessCode != 62013) rethrow;
-      return const ApiPage([], hasMore: false);
-    }
-    final items = [
-      for (final entry in _list(data['archives'], endpoint))
-        _videoSummary(_map(entry, endpoint), endpoint),
-    ];
-    final hasMore = items.isNotEmpty;
+    final data = await _json(
+      _api.replace(
+        path: '/x/web-interface/newlist',
+        queryParameters: {'rid': categoryId, 'pn': '$page', 'ps': '20'},
+      ),
+      'regional_videos',
+      context,
+    );
+    final items = _list(data['archives'], 'regional_videos')
+        .map(
+          (entry) =>
+              _videoSummary(_map(entry, 'regional_videos'), 'regional_videos'),
+        )
+        .toList();
+    final total = _int(_optionalMap(data['page'])?['count']);
+    final hasMore =
+        items.isNotEmpty &&
+        (total == null ? items.length >= 20 : page * 20 < total);
     return ApiPage(
       items,
       hasMore: hasMore,
@@ -2902,7 +2390,6 @@ final class BiliApiClient {
     if (pages.isEmpty) {
       throw const ApiFailure(ApiFailureCategory.protocol, 'video_detail');
     }
-    final stats = _optionalMap(data['stat']);
     return ApiVideoDetail(
       access: parseVideoAccess(data),
       isInteractive: _int(_optionalMap(data['rights'])?['is_stein_gate']) == 1,
@@ -2916,20 +2403,15 @@ final class BiliApiClient {
       ownerMid: _optionalMap(data['owner'])?['mid'] == null
           ? null
           : _id(_optionalMap(data['owner'])?['mid'], 'video_detail'),
-      likeCount: _count(stats?['like']),
-      coinCount: _count(stats?['coin']),
-      coinLimit: switch (_int(data['copyright'])) {
-        null || 1 || 3 => 2,
-        _ => 1,
-      },
-      favoriteCount: _count(stats?['favorite']),
-      shareCount: _count(stats?['share']),
-      replyCount: _count(stats?['reply']),
+      likeCount: _count(_optionalMap(data['stat'])?['like']),
+      coinCount: _count(_optionalMap(data['stat'])?['coin']),
+      favoriteCount: _count(_optionalMap(data['stat'])?['favorite']),
+      replyCount: _count(_optionalMap(data['stat'])?['reply']),
       collection: _collection(data['ugc_season']),
       staff: _videoStaff(data['staff']),
       pages: List.unmodifiable(pages),
-      playCount: _count(stats?['view']),
-      danmakuCount: _count(stats?['danmaku']),
+      playCount: _count(_optionalMap(data['stat'])?['view']),
+      danmakuCount: _count(_optionalMap(data['stat'])?['danmaku']),
       publishedAt: _publishedAt(data['pubdate']),
     );
   }
@@ -3054,7 +2536,7 @@ final class BiliApiClient {
         for (final value in _list(
           episode['pages'] ?? arc?['pages'] ?? const [],
           endpoint,
-        )) {
+        ).take(100)) {
           final page = _map(value, endpoint);
           pages.add(
             ApiVideoPage(
@@ -3069,12 +2551,6 @@ final class BiliApiClient {
           ApiVideoCollectionEntry(
             bvid: bvid,
             title: _requiredString(episode['title'] ?? arc?['title'], endpoint),
-            aid: _userMid(episode['aid'] ?? arc?['aid']),
-            coverUrl: _uri(arc?['pic']),
-            ownerName: _string(
-              _optionalMap(arc?['author'] ?? arc?['owner'])?['name'],
-            ),
-            description: _string(arc?['desc']),
             pages: List.unmodifiable(pages),
             duration: switch (_int(arc?['duration'] ?? episode['duration'])) {
               final int seconds when seconds >= 0 => Duration(seconds: seconds),
@@ -3270,7 +2746,6 @@ final class BiliApiClient {
     return ApiPlayInfo(
       duration: Duration(milliseconds: durationMs),
       dashVideo: List.unmodifiable(videos),
-      isDrm: data['is_drm'] == true || _int(data['is_drm']) == 1,
       loudness: ApiAudioLoudness.parse(data['volume']),
       dashAudio: List.unmodifiable(audios),
       isIntentionallySilent: silent,
@@ -3311,7 +2786,6 @@ final class BiliApiClient {
       dashVideo: const [],
       dashAudio: const [],
       acceptQuality: List.unmodifiable([quality]),
-      isDrm: data['is_drm'] == true || _int(data['is_drm']) == 1,
       progressive: ApiMediaTrack(
         id: quality,
         url: url,
@@ -3492,16 +2966,6 @@ final class BiliApiClient {
     String cid,
     int segmentIndex, {
     ApiRequestContext? context,
-  }) =>
-      mapDanmakuSegment(cid, segmentIndex, _keepDanmakuItems, context: context);
-
-  /// Maps a decoded segment within the existing bounded decode job. Pass a
-  /// pure top-level or static function and return an isolate-sendable result.
-  Future<T> mapDanmakuSegment<T>(
-    String cid,
-    int segmentIndex,
-    T Function(List<ApiDanmakuItem>) transform, {
-    ApiRequestContext? context,
   }) async {
     if (int.tryParse(cid) == null || segmentIndex < 1) {
       throw ArgumentError('Invalid segment');
@@ -3532,22 +2996,14 @@ final class BiliApiClient {
       throw const ApiFailure(ApiFailureCategory.protocol, 'danmaku_segment');
     }
     if (response.body.length <= 32 * 1024) {
-      final items = transform(decodeDanmakuSegment(response.body));
+      final items = decodeDanmakuSegment(response.body);
       _checkDecodeContext(activeContext, epoch, deadline);
       return items;
     }
     await _decodeGate.enter(activeContext.cancellation, deadline, _clock);
     try {
       _checkDecodeContext(activeContext, epoch, deadline);
-      final decoder = _danmakuDecoder;
-      final T items;
-      if (decoder == null) {
-        items = await _decodeInIsolate(response.body, transform);
-      } else {
-        final decoded = await decoder(response.body);
-        _checkDecodeContext(activeContext, epoch, deadline);
-        items = transform(decoded);
-      }
+      final items = await _danmakuDecoder(response.body);
       _checkDecodeContext(activeContext, epoch, deadline);
       return items;
     } finally {
@@ -3790,25 +3246,19 @@ final class BiliApiClient {
     ApiRequestContext? context, {
     _ReadAttemptBudget? attemptBudget,
   }) async {
-    Map<String, Object?>? envelope;
     final response = await _request(
       uri,
       endpoint,
       context,
       attemptBudget: attemptBudget,
-      onEnvelope: (root) => envelope = root,
     );
-    return _decodeJson(response, endpoint, envelope: envelope);
+    return _decodeJson(response, endpoint);
   }
 
-  Object? _decodeJson(
-    ApiHttpResponse response,
-    String endpoint, {
-    Map<String, Object?>? envelope,
-  }) {
+  Object? _decodeJson(ApiHttpResponse response, String endpoint) {
     Object? decoded;
     try {
-      decoded = envelope ?? jsonDecode(utf8.decode(response.body));
+      decoded = jsonDecode(utf8.decode(response.body));
     } on FormatException {
       throw ApiFailure(ApiFailureCategory.protocol, endpoint);
     }
@@ -3838,11 +3288,6 @@ final class BiliApiClient {
       };
       throw ApiFailure(category, endpoint, businessCode: code);
     }
-    // An explicit null ends the system notification list. A missing data
-    // field still indicates a malformed response.
-    if (endpoint == 'message_system' && root.containsKey('data')) {
-      return root['data'] ?? const <Object?>[];
-    }
     return root['data'] ?? root['result'];
   }
 
@@ -3854,8 +3299,6 @@ final class BiliApiClient {
     int? maxBytes,
     _ReadAttemptBudget? attemptBudget,
     bool readOnly = true,
-    bool includeWebIdentity = true,
-    void Function(Map<String, Object?> root)? onEnvelope,
     String referer = 'https://www.bilibili.com/',
   }) async {
     if (context?.cancellation?.isCancelled ?? false) {
@@ -3867,8 +3310,7 @@ final class BiliApiClient {
     }
     context = boundedReadContext(context);
     _riskControl.check(uri, endpoint, epoch, _clock());
-    if (includeWebIdentity &&
-        prepareWebRequests &&
+    if (prepareWebRequests &&
         uri.host.endsWith('.bilibili.com') &&
         uri.path != '/x/frontend/finger/spi') {
       await _webDevice.ensure(context);
@@ -3898,10 +3340,8 @@ final class BiliApiClient {
           ? 'https://message.bilibili.com'
           : 'https://www.bilibili.com',
     };
-    if (includeWebIdentity) {
-      final cookie = cookieJar.headerFor(uri, now: _clock());
-      if (cookie != null) headers['Cookie'] = cookie;
-    }
+    final cookie = cookieJar.headerFor(uri, now: _clock());
+    if (cookie != null) headers['Cookie'] = cookie;
     final response = await _sendWithRetry(
       uri,
       endpoint,
@@ -3912,7 +3352,6 @@ final class BiliApiClient {
       // than replaying a failed videoshot request inside the same interaction.
       maxAttempts: maxAttempts ?? (endpoint == 'video_storyboard' ? 1 : 3),
       maxBytes: maxBytes,
-      onEnvelope: onEnvelope,
       attemptBudget: attemptBudget,
       readOnly: readOnly,
     );
@@ -4083,7 +3522,6 @@ final class BiliApiClient {
     _ReadAttemptBudget? attemptBudget,
     bool readOnly = true,
     int? maxBytes,
-    void Function(Map<String, Object?> root)? onEnvelope,
   }) async {
     final deadline = context?.deadline ?? _clock().add(timeout);
     bool canRetry(int attempt) =>
@@ -4107,10 +3545,10 @@ final class BiliApiClient {
           ? attempt
           : attemptBudget.used - 1;
       try {
-        final limit = readOnly
-            ? _initialReadAttemptTimeout * (1 << retryIndex)
+        // A stalled read must leave room for another attempt in the same budget.
+        final attemptTimeout = readOnly && remaining > _readAttemptTimeout
+            ? _readAttemptTimeout
             : remaining;
-        final attemptTimeout = limit < remaining ? limit : remaining;
         final response = await _readAttempt(
           uri,
           endpoint,
@@ -4123,18 +3561,7 @@ final class BiliApiClient {
             (epoch != null && _sessionProvider?.sessionEpoch != epoch)) {
           throw ApiFailure(ApiFailureCategory.cancelled, endpoint);
         }
-        // Share the small successful envelope only with this request's decoder.
-        // A retry must never reuse a body parsed from a failed attempt.
-        _riskControl.inspect(
-          uri,
-          endpoint,
-          response,
-          epoch,
-          _clock(),
-          onEnvelope: response.statusCode >= 200 && response.statusCode < 300
-              ? onEnvelope
-              : null,
-        );
+        _riskControl.inspect(uri, endpoint, response, epoch, _clock());
         if (canRetry(attempt) &&
             const [500, 502, 503, 504].contains(response.statusCode)) {
           await _retryDelay(retryIndex, deadline, context?.cancellation);
@@ -4250,19 +3677,12 @@ final class BiliApiClient {
     return ApiVideoSummary(
       access: parseVideoAccess(data),
       bvid: _requiredString(data['bvid'], endpoint),
-      aid: _userMid(data['aid']),
-      partCount: endpoint == 'video_related' ? _int(data['videos']) : null,
       previewCid: _userMid(data['cid']),
       title: _requiredString(
         data['title'],
         endpoint,
       ).replaceAll(RegExp(r'<[^>]*>'), ''),
-      coverUrl:
-          _uri(data['pic']) ??
-          (endpoint == 'regional_videos' ? _uri(data['cover']) : null),
-      cover43Url:
-          _cover43Uri(data['cover43']) ??
-          (endpoint == 'recommended' ? _cover43Uri(data['pic_4_3']) : null),
+      coverUrl: _uri(data['pic']),
       ownerName: _string(owner?['name']) ?? _string(data['author']) ?? '',
       ownerMid: _userMid(owner?['mid'] ?? data['mid']),
       ownerAvatarUrl: _uri(owner?['face'] ?? data['upic']),
@@ -4277,31 +3697,8 @@ final class BiliApiClient {
       },
       danmakuCount: _count(stat?['danmaku'] ?? data['video_review']),
       publishedAt: _publishedAt(data['pubdate']),
-      recommendationReason: _recommendationReason(
-        endpoint == 'regional_videos'
-            ? data['rec_reason']
-            : data['rcmd_reason'],
-      ),
-      featuredTrackId: switch (data['track_id']) {
-        final String id
-            when (endpoint == 'desktop_featured' ||
-                    endpoint == 'story_featured') &&
-                id.isNotEmpty &&
-                id.length <= 2048 &&
-                !RegExp(r'[\x00-\x1f\x7f]').hasMatch(id) =>
-          id,
-        _ => null,
-      },
-      storyFeedback: endpoint == 'story_featured'
-          ? (
-              goto: data['goto'] == 'av' || data['goto'] == 'vertical_av'
-                  ? '${data['goto']}'
-                  : '${data['card_goto']}',
-              reasons: ApiAppFeedbackReason.forVideo(data),
-            )
-          : null,
-      recommendationFeedback:
-          endpoint == 'recommended' || endpoint == 'desktop_featured'
+      recommendationReason: _recommendationReason(data['rcmd_reason']),
+      recommendationFeedback: endpoint == 'recommended'
           ? _recommendationFeedback(data, owner)
           : null,
     );
@@ -4418,13 +3815,6 @@ final class BiliApiClient {
     return null;
   }
 
-  static Uri? _cover43Uri(Object? value) {
-    final url = _uri(value);
-    return url != null && url.host.isNotEmpty && url.userInfo.isEmpty
-        ? url
-        : null;
-  }
-
   static int _parseDuration(String value) {
     final parts = value.split(':').map(int.tryParse).toList();
     if (parts.isEmpty || parts.any((v) => v == null)) return 0;
@@ -4444,15 +3834,10 @@ final class BiliApiClient {
 
 final _decodeGate = _DecodeGate();
 
-List<ApiDanmakuItem> _keepDanmakuItems(List<ApiDanmakuItem> items) => items;
-
-Future<T> _decodeInIsolate<T>(
-  Uint8List bytes,
-  T Function(List<ApiDanmakuItem>) transform,
-) {
+Future<List<ApiDanmakuItem>> _decodeInIsolate(Uint8List bytes) {
   final payload = TransferableTypedData.fromList([bytes]);
   return Isolate.run(
-    () => transform(decodeDanmakuSegment(payload.materialize().asUint8List())),
+    () => decodeDanmakuSegment(payload.materialize().asUint8List()),
   );
 }
 
@@ -4540,68 +3925,39 @@ final class _DecodeWaiter {
 }
 
 // Dense signed-in pools can exceed 3 MiB even with ordinary-sized elements.
-// The wire budget also applies before decoding, including streamed responses.
+// Keep the reply byte budget separate from item and per-field limits.
 const _maxDanmakuSegmentBytes = 8 * 1024 * 1024;
-
-// Tiny protobuf messages can expand into many objects. Budget retained data
-// separately from the wire size. The per-item estimate allows for the model,
-// Duration, string headers and indexing, plus up to two bytes per code unit.
-const _maxDecodedDanmakuBytes = 8 * 1024 * 1024;
-
-int _danmakuItemBytes(ApiDanmakuItem item) =>
-    256 + 2 * (item.id.length + item.content.length);
-
-final class _DanmakuSegmentBuffer {
-  final _items = <ApiDanmakuItem>[];
-  int _bytes = 0;
-  int _stride = 1;
-  int _seen = 0;
-  ApiDanmakuItem? _last;
-
-  void add(ApiDanmakuItem item) {
-    _last = item;
-    if (_seen++ % _stride != 0) return;
-    _items.add(item);
-    _bytes += _danmakuItemBytes(item);
-    if (_bytes <= _maxDecodedDanmakuBytes) return;
-
-    // Only under memory pressure, thin both past and future entries evenly.
-    // Compact in place so that the rest of the reply can still be validated
-    // and represented without holding a second full list.
-    _stride *= 2;
-    _bytes = 0;
-    var write = 0;
-    for (var read = 0; read < _items.length; read += 2) {
-      final retained = _items[read];
-      _items[write++] = retained;
-      _bytes += _danmakuItemBytes(retained);
-    }
-    _items.length = write;
-  }
-
-  List<ApiDanmakuItem> finish() {
-    final last = _last;
-    if (last != null && !identical(_items.last, last)) {
-      _bytes += _danmakuItemBytes(last);
-      while (_bytes > _maxDecodedDanmakuBytes) {
-        _bytes -= _danmakuItemBytes(_items.removeLast());
-      }
-      _items.add(last);
-    }
-    return List.unmodifiable(_items);
-  }
-}
 
 /// Small bounded decoder for only the fields used by ordinary video comments.
 List<ApiDanmakuItem> decodeDanmakuSegment(Uint8List bytes) {
   if (bytes.length > _maxDanmakuSegmentBytes) {
     throw const ApiFailure(ApiFailureCategory.protocol, 'danmaku_segment');
   }
+  const maxItems = 6000;
+  // Signed-in pools can contain more than 6000 valid elements. Count framing
+  // first, then sample across the entire reply while still validating every
+  // element. The byte budget bounds both passes; retained objects stay bounded.
+  final framing = _ProtoReader(bytes);
+  var elementCount = 0;
+  while (!framing.done) {
+    final tag = framing.varint();
+    if (tag >> 3 == 1 && tag & 7 == 2) elementCount++;
+    framing.skip(tag & 7);
+  }
   final reader = _ProtoReader(bytes);
-  final items = _DanmakuSegmentBuffer();
+  final items = <ApiDanmakuItem>[];
+  var elementIndex = 0, previousBucket = -1;
   while (!reader.done) {
     final tag = reader.varint();
     if (tag >> 3 == 1 && tag & 7 == 2) {
+      // Include the reply's first and last elements as well as evenly spaced
+      // entries between them, so dense pools retain coverage across the reply.
+      final bucket = elementCount > maxItems
+          ? elementIndex * (maxItems - 1) ~/ (elementCount - 1)
+          : elementIndex;
+      elementIndex++;
+      final retain = bucket != previousBucket;
+      previousBucket = bucket;
       final element = _ProtoReader(reader.bytes(4096));
       String id = '';
       var progress = 0, mode = 1, fontSize = 25, color = 0xffffff;
@@ -4645,7 +4001,9 @@ List<ApiDanmakuItem> decodeDanmakuSegment(Uint8List bytes) {
           element.skip(wire);
         }
       }
-      if (content.isNotEmpty && (mode == 1 || mode == 4 || mode == 5)) {
+      if (retain &&
+          content.isNotEmpty &&
+          (mode == 1 || mode == 4 || mode == 5)) {
         items.add(
           ApiDanmakuItem(
             id: id,
@@ -4663,7 +4021,7 @@ List<ApiDanmakuItem> decodeDanmakuSegment(Uint8List bytes) {
       reader.skip(tag & 7);
     }
   }
-  return items.finish();
+  return List.unmodifiable(items);
 }
 
 final class _ProtoReader {

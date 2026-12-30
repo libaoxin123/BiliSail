@@ -83,10 +83,7 @@ void main() {
                 .toList(),
           });
           expect(
-            container
-                .read(feedControllerProvider)
-                .rejected
-                .containsKey(video.id),
+            container.read(feedControllerProvider).rejected.contains(video.id),
             name == 'reject',
           );
         }

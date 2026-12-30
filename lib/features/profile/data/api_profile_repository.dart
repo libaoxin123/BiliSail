@@ -341,7 +341,6 @@ class ApiProfileRepository
                   collection.value,
                   isSeries: collection.isSeries,
                   page: page,
-                  reverse: order == ProfileCollectionOrder.reversed.name,
                   context: context,
                 ),
         ProfileSection.bangumi ||
@@ -402,7 +401,6 @@ class ApiProfileRepository
           : VideoSummary(
               id: VideoId(v.bvid),
               access: mapVideoAccess(v.access),
-              partCount: v.partCount,
               title: v.title,
               coverUrl: v.coverUrl?.toString() ?? '',
               author: v.ownerName,

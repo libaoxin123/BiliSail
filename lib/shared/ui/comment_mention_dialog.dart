@@ -2,9 +2,7 @@ import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../core/presentation/television_scope.dart';
 import '../../domain/app_failure.dart';
-import 'television_text_field.dart';
 import '../../domain/request_cancellation.dart';
 import '../../features/comments/domain/comment_composer.dart';
 import 'network_avatar.dart';
@@ -96,26 +94,17 @@ class _CommentMentionDialogState extends State<CommentMentionDialog> {
                 ),
               ],
             ),
-            if (TelevisionScope.active(context))
-              TelevisionTextField(
-                controller: _text,
-                autofocus: true,
-                maxLength: 50,
-                label: '搜索用户名',
-                onChanged: _changed,
-              )
-            else
-              TextField(
-                controller: _text,
-                autofocus: true,
-                maxLength: 50,
-                onChanged: _changed,
-                decoration: const InputDecoration(
-                  hintText: '搜索用户名',
-                  prefixIcon: Icon(Icons.search),
-                  counterText: '',
-                ),
+            TextField(
+              controller: _text,
+              autofocus: true,
+              maxLength: 50,
+              onChanged: _changed,
+              decoration: const InputDecoration(
+                hintText: '搜索用户名',
+                prefixIcon: Icon(Icons.search),
+                counterText: '',
               ),
+            ),
             const SizedBox(height: 12),
             Flexible(
               child: _loading

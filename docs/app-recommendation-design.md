@@ -2,15 +2,11 @@
 
 日期：2026-10-27。承接[推荐流设置](recommendation-settings-design.md)，本轮接入 App 来源、独立 buvid、可选 App 授权和服务端反馈，保留原 Web 来源及已保存设置。
 
-2026-12-26 起，App 首页、Story、反馈与 Neuron 曝光／点击跟随[登录身份](unified-login-design.md)。默认使用 Android 手机。选择 Android 平板后，首页使用 HD 2.0.1、`build=2001100`、`mobi_app=android_hd`、`device=pad`，省略手机版冷启动字段。主动使用游客推荐时保留客户端类型和设备标识，移除令牌与账号头。未登录时使用手机游客。手动互动和播放历史沿用各自原有身份规则。
-
-两种身份共用按场景选择的 `flush`、过滤前首卡 `idx` 和请求列数（可选 1、2、3、4，默认 4）。切换请求列数从首屏重新加载。切换本地封面比例时保留当前列表及分页锚点。HD 小卡只将明确返回的 `cover43` 作为独立封面，缺失时按显示比例裁切普通封面。见[封面实测](validation/shared-video-cards.md#android-手机版推荐封面)。
-
 2026-11-16 后续实施：flush 与官方首卡锚点一起传递，统一与 HD 凭据匹配的 profile；Android 读取公开设备事实，其他平台使用固定参考。推荐 trackid 经有界内存引用和播放会话传到既有 Web 心跳，无新增曝光上报。见[请求与播放归因修正](validation/app-recommendation-alignment-2026-11-16.md)。
 
 2026-11-16：对官网当前 Android 9.19.0 APK 做 JADX 分析，确认固定 `flush=8` 和 `idx=page-1` 与官方场景／响应游标不一致；当前 profile 与 PiliPlus 一致不等于与官方 App 同步。本轮仅调查并完成游客只读抽样，未修改协议或验证账号个性化，见[官方 App 对照](validation/app-recommendation-official-audit-2026-11-16.md)。
 
-2026-11-15：密码／短信入口现已使用 App Passport 双凭据流程；仅含 Cookie 的旧会话恢复后仍使用游客 App 推荐。推荐设置的来源说明、游客／账号／失效提示已删除，来源与过滤设置不变。见[密码／短信 App 登录](validation/password-sms-app-login-2026-11-15.md)。
+2026-11-15：密码／短信入口现已使用 App Passport 双凭据流程；明确的“官网登录”和旧 Web 会话仍可只有 Cookie。推荐设置的来源说明、游客／账号／失效提示已删除，来源与过滤设置不变。见[密码／短信 App 登录](validation/password-sms-app-login-2026-11-15.md)。
 
 2026-11-10 对照 #107 同步 PiliPlus 空参数签名修复：排序编码的签名原文对空字符串也保留 `=`，修复推荐固定空 `splash_id` 与上游规则不同的问题，并为真实首页 query 的首屏和翻页补充固定签名向量。游客接口可达性、账号个性化及设置说明分别核对；接口可达不能证明账号验收，也尚未复现反馈者设备上的来源错误。源码对照、修复及验证边界见 [App 推荐有效性调查](validation/app-recommendation-investigation-2026-11-10.md)。
 
@@ -28,11 +24,7 @@
 
 2026-10-31 响应接纳范围对齐：只读核对 GitHub PiliPlus `c741279080fa90571d59ff9558640beb88861492` 的 `lib/http/video.dart`、`lib/models/home/rcmd/result.dart` 与 `lib/common/widgets/video_card/video_card_v.dart`，仅参考协议与行为，独立实现，不复制 GPLv3 应用代码。首页 query 与最终请求头已一致，本次保留现有取值，并增加完整 query、首请求与翻页的回归测试。响应取消仅接纳 `card_goto=av` 的限制；与参考一致排除 `ad_av`、`ad_web_s`、有 `ad_info` 及 `can_play!=1` 的卡片，继续校验字段类型、数字身份、标题及响应容量，应用层仍使用用户已有过滤偏好。
 
-API 卡片保留原始 `card_goto`、`param` 和可解析 URI。稿件卡（`av`、`inline_av_v2`）优先使用列表的有效 BV 号，缺失时按 `player_args.aid`、`param` 的顺序取 AV 号并转换为 BV 号。两种卡共用普通视频的播放、稍后再看和悬停预览入口。UP 主名称直接读取 `args.up_name`，缺失或空白时取 `up_args.up_name`。
-
-其他卡型使用 `app:<type>:<param>` 列表标识。番剧按 `param` 打开剧集，已识别的视频、影视和直播 URI 使用对应路由，动态和允许的 Bilibili HTTPS 链接交给外链端口。未知或非法跳转保留卡片并提示暂不支持。所有卡型的 App 反馈及撤销均携带原始 `param` 和 `card_goto`，沿用服务端原因、同账号 token、epoch 和单次写入规则。
-
-直播推荐卡优先从 `args.up_name` 读取主播名，缺失时读取 `up_args.up_name`。应用从 `bilibili://live/<roomId>`、`https://live.bilibili.com/<roomId>` 或 `https://live.bilibili.com/blanc/<roomId>` 的路径提取房间号，使用现有房间页面打开。`args.up_name` 的字段语义参考 [biliuwp-lite 的推荐模型](https://github.com/xiaoyaocz/biliuwp-lite/blob/cbf1572d0177353d73f73781b17308bcfe5a109f/src/BiliLite.UWP/Modules/Home/RecommendVM.cs#L341-L353)，解析逻辑独立实现。
+API 卡片保留原始 `card_goto`、`param` 和可解析 URI。普通 av 继续用 player_args.aid／param 转换 BV；非 av 不将 param 冒充 aid 或转换 BV。主应用为非 av 使用 `app:<type>:<param>` 列表标识，不作为有效 VideoId 传入视频操作：番剧按 param 打开既有剧集页面；已识别的原生视频／影视／直播 URI 使用既有路由，动态映射到公开网页，允许的 Bilibili HTTPS 内容链接交由既有外链端口；未知或非法跳转仍保留卡片并提示暂不支持。非 av 不显示普通视频稍后再看菜单、不启动 AV 悬停预览。App 反馈及撤销携带原始 param 与 goto，不再固定为 av；服务端原因、同账号 token、epoch、单次写入与未知结果不重放规则不变。没有接入 Story 推荐或改变封面比例。
 
 本轮验证结果见文末“响应接纳范围对齐验证”；前面的请求身份对齐验证记录为同日较早一轮。
 
@@ -58,7 +50,7 @@ API 卡片保留原始 `card_goto`、`param` 和可解析 URI。稿件卡（`av`
 
 1. `bili_api` 增加 App 签名/profile、App 推荐客户端及小型 DTO；`BiliApiClient` 增加严格端点白名单的 App 传输入口。App 请求不附带 Web Cookie，不接收重定向，不把 App host 加入通用 Web 白名单。查询只编码一次；读请求共用已有 deadline/最多三次传输预算，反馈即使使用 GET 也只尝试一次。响应 2 MiB、最多 100 张卡片；解析跳过广告、不可播放或无有效身份的卡片，接纳非 av 并保留其真实类型与导航身份。
 2. API 内本地转换 aid/bvid，不按卡片查询详情；解析可信字段，缺失点赞保持未知，不从含糊推荐理由提取点赞数。Web 关注状态继续只认明确字段；App 对精确“已关注/新关注”理由提供与 PiliPlus 一致的豁免语义。保留反馈原因的类型和 ID，不臆造 reason_id。
-3. `RecommendationSettings` 保存推荐来源。缺失或无效值以及恢复默认均使用平台默认值。Android 和 iOS 默认 App 推荐，其他平台默认 Web 推荐。设备 buvid 由独立身份仓储保存为本机设备偏好，不作为 Web Cookie，不跟随过滤恢复默认随机改变。
+3. `RecommendationSettings` 增加 `source=web/app`，缺失/非法值及恢复默认统一为 Web，保留现有用户行为。设备 buvid 由独立身份仓储保存为本机设备偏好，不作为 Web Cookie，不跟随过滤恢复默认随机改变。
 4. `AppRecommendationIdentityRepository` 为纯 Dart 端口；data 实现负责设备标识、安全凭据和授权 attempt。buvid 首次使用生成并持久化，支持手工修改和随机；修改成功后清除与旧设备绑定的 App 授权并发出身份版本更新。账号凭据仅在独立 `CredentialStore` 加密槽保存，不进入 AppSettings、普通数据库、日志、fixture 或导出；对外状态只提供 buvid、授权账号/期限和版本。
 5. App 授权通过设置中的明确扫码动作启动。复用已有 qr_flutter/Material 模态样式，通过 PiliPlus 同类 TV/HD auth_code -> poll 取得 token；不自动确认二维码、不调用未验证的 Cookie 授权写接口。必须与当前 Web 用户 mid 相同才保存，避免推荐账号与稍后再看/播放账号混淆；游客可直接使用 App 游客推荐。授权取消、超时、账号变更或新 attempt 均使旧结果失效。有效期到期/认证失效给出重新授权状态，不悄悄将已授权请求重放成游客请求。
 6. `ApiFeedRepository` 作为适配层映射 App DTO；用可选能力接口扩展 FeedRepository，不破坏其他列表或现有 fake。领域反馈上下文显式区分 Web/App，App 由服务端原因列表选择，再提交给原反馈控制器并保留精确撤销上下文。
@@ -67,7 +59,7 @@ API 卡片保留原始 `card_goto`、`param` 和可解析 URI。稿件卡（`av`
 
 ## 生命周期和性能约束
 
-- Web 推荐沿用 Web 请求。首次访问 App 身份或 App 推荐时读取设备标识和凭据，本地读取单飞。签名与映射仅每页执行，不增加每帧工作、全列表 Widget 缓存或逐视频补请求。
+- 默认 Web 不增加 App 网络请求；只有首次访问 App 身份/设置或 App 推荐时读取设备/凭据，本地读取单飞。签名与映射仅每页执行，不增加每帧工作、全列表 Widget 缓存或逐视频补请求。
 - UI 授权轮询由模态拥有，二维码有效两分钟、最多 60 次轮询、单次传输一次尝试；进入后台暂停并取消在途轮询，回到前台后检查有效期再继续，离开模态立即取消。没有常驻计时器。账号变化立即隔离旧 token 和请求，凭据操作串行，迟到持久化不得恢复已登出账号。
 - 继续使用既有双空页预算、稳定 ID 去重和分块索引；服务端有卡但全部是广告/过滤项时保留分页机会，最终由已有无新增预算阻止自动无限翻页。
 - 过滤、buvid、来源、授权状态分开订阅；无关设置不刷新推荐。授权/设备/来源变化不重建播放器或其他首页频道。
@@ -105,14 +97,7 @@ API fixture 覆盖签名编码、无 Cookie/重定向、deadline/取消/epoch、
 只读核对本机 PiliPlus `936072449e82e3d90c28c728c0087bf5136fa441` 的 `lib/models/model_rec_video_item.dart`、`lib/models/home/rcmd/result.dart` 和 `lib/common/widgets/video_card/video_card_v.dart`，仅参考字段语义与展示行为，独立实现，未复制 GPLv3 应用代码或资源。参考中的 App `bottom_rcmd_reason`／`top_rcmd_reason` 仅为注释，本轮不据此扩展协议或编造理由。
 
 - Web 已正确解析字符串／`rcmd_reason.content`，仓储已保留 `recommendationReason` 和显式 `is_followed`，无需新增 DTO 字段。App 已把精确“已关注／新关注”转成关注状态，但共享卡片此前没有显示该状态，造成标记丢失；现在开启理由展示的卡片会显示关注徽标，并避免与同义理由重复。
-- App 卡片优先显示 `rcmd_reason_style.text` 的推荐文案，缺少可展示文案时回读旧字段 `rcmd_reason`。两个字段中的精确关注标记均可识别。
 - App 仅把关注理由本身收敛为关注标记；显式关注字段与普通推荐理由同时出现时，两者均保留。理由去除首尾空白，空值／非法类型不产生文案，“竖屏”继续按参考行为隐藏；不从理由推导点赞数，也不额外请求关注状态。
 - 沿用共享卡片、理由展示开关和原有作者行宽度约束；多个徽标在理由区域换行，长理由可通过 Tooltip 查看全文。普通／紧凑卡片均使用同一路径。将 `isFollowed` 纳入卡片内容比较，保证同 ID 的关注状态更新不会被缓存吞掉；未增加逐帧订阅或全列表缓存。
 - 75 项定向测试通过：API 元数据／App 推荐／热门协议 24 项，共享卡片／内容复用／推荐网格／仓储映射 23 项，推荐反馈／过滤／来源切换及纯规则 28 项。新增脱敏用例覆盖理由与关注状态独立、缺失／非法字段、同义去重、同 ID 更新、140／183／300 逻辑像素宽度、双主题及 1×／2× 文字缩放。相关 Dart／Flutter 文件静态分析、格式和 `git diff --check` 通过。
 - 按用户本次范围未运行整仓检查、构建、安装、在线账号或设备／性能测试，最终统一验收由用户执行。DTD 探测无调试应用，热重载调用返回无连接，未完成运行中验证。依赖与锁文件未变更。
-
-## App 推荐请求列数（2026-12-06）
-
-「设置 → 推荐流 → App 推荐请求列数」控制首屏、刷新和翻页的 `column`。曝光和点击优先读取服务端返回的版式，缺失时使用请求值。`column=2/4` 对应 `style=2`，`column=1/3` 对应 `style=3`。切换时取消旧列表请求并重置推荐分页锚点。卡片网格和封面比例按本地布局设置计算。16:9 使用列表的 `cover`，4:3 优先使用 `cover43`。推荐文案取自接口，点赞按钮的计数不生成理由徽标。
-
-此前为对比两种服务端版式，通过 App 推荐客户端只读请求同一游客设备的首屏和下一页。单列返回的 18 张普通视频均缺少推荐文案，18 张都返回了允许显示的点赞数。双列对照的 15 张普通视频中有 3 张包含可展示的推荐文案。

@@ -43,7 +43,7 @@ final videoCardControllerProvider = Provider<VideoCardController>((ref) {
   return controller;
 });
 
-/// One active hover read; bounded, account-owned metadata and membership.
+/// One active hover read; bounded, account-owned metadata and write outcomes.
 final class VideoCardController
     implements
         VideoCardOperations,
@@ -75,6 +75,7 @@ final class VideoCardController
   int _membershipRevision = 0;
   final _parts = <VideoId, VideoPart>{};
   final _added = <VideoId>{};
+  final _uncertain = <VideoId>{};
   final _writes = <VideoId, RequestCancellation>{};
   final _removing = <VideoId>{};
   RequestCancellation? _hover;
@@ -85,7 +86,10 @@ final class VideoCardController
 
   @override
   bool isAdded(VideoId id) =>
-      _added.contains(id) || _membership.containsKey(id);
+      !_uncertain.contains(id) &&
+      (_added.contains(id) || _membership.containsKey(id));
+  @override
+  bool isUncertain(VideoId id) => _uncertain.contains(id);
 
   @override
   Stream<VideoId> get watchLaterChanges => _changes.stream;
@@ -137,22 +141,11 @@ final class VideoCardController
   }
 
   @override
-  void invalidateWatchLaterMembership({required bool clearedAll}) {
-    if (_disposed) return;
-    _membershipRevision++;
-    _membershipLoadedAt = null;
-    if (!clearedAll) return;
-    final changed = {..._membership.keys, ..._added};
-    _membership.clear();
-    _added.clear();
-    for (final id in changed) {
-      _changes.add(id);
-    }
-  }
-
-  @override
   bool beginWatchLaterRemoval(VideoId id) {
-    if (_disposed || _writes.containsKey(id) || _removing.contains(id)) {
+    if (_disposed ||
+        _uncertain.contains(id) ||
+        _writes.containsKey(id) ||
+        _removing.contains(id)) {
       return false;
     }
     _removing.add(id);
@@ -172,9 +165,10 @@ final class VideoCardController
     if (removed) {
       _added.remove(id);
       _membership.remove(id);
+      _uncertain.remove(id);
     } else if (uncertain) {
-      // Keep the last known membership, and recheck it the next time it is read.
-      _membershipLoadedAt = null;
+      _added.remove(id);
+      _uncertain.add(id);
     }
     _changes.add(id);
   }
@@ -183,6 +177,7 @@ final class VideoCardController
   Future<WatchLaterResult> removeWatchLater(VideoId id) async {
     if (_disposed) return WatchLaterResult.cancelled;
     if (!signedIn) return WatchLaterResult.signIn;
+    if (_uncertain.contains(id)) return WatchLaterResult.uncertain;
     final repository = watchLater;
     if (repository == null || !id.isValid || !isAdded(id)) {
       return WatchLaterResult.failed;
@@ -266,10 +261,13 @@ final class VideoCardController
     if (!signedIn) return WatchLaterResult.signIn;
     if (_removing.contains(id)) return WatchLaterResult.busy;
     if (isAdded(id)) return WatchLaterResult.alreadyAdded;
+    if (_uncertain.contains(id)) return WatchLaterResult.uncertain;
     if (_writes.containsKey(id) || _writes.length >= 8) {
       return WatchLaterResult.busy;
     }
-    if (!id.isValid || _added.length + _writes.length >= 256) {
+    // Keep uncertain outcomes for this account lifetime; never evict and replay.
+    if (!id.isValid ||
+        _added.length + _uncertain.length + _writes.length >= 256) {
       return WatchLaterResult.failed;
     }
     final token = RequestCancellation();
@@ -286,7 +284,7 @@ final class VideoCardController
       return WatchLaterResult.added;
     } on UnknownWriteOutcome {
       if (!_current(scope, token)) return WatchLaterResult.cancelled;
-      _membershipLoadedAt = null;
+      _uncertain.add(id);
       return WatchLaterResult.uncertain;
     } on AppFailure catch (failure) {
       if (!_current(scope, token) || failure.kind == AppFailureKind.cancelled) {
@@ -312,6 +310,7 @@ final class VideoCardController
     }
     _parts.clear();
     _added.clear();
+    _uncertain.clear();
     _removing.clear();
     _membership.clear();
     unawaited(_changes.close());

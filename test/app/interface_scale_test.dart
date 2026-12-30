@@ -1,11 +1,6 @@
-import '../support/settings_choice.dart';
-
-import 'package:bilisail/shared/ui/settings_group.dart';
-
 import 'dart:convert';
 
 import 'package:bilisail/app/interface_scale.dart';
-import 'package:bilisail/core/presentation/television_focus_outline.dart';
 import 'package:bilisail/core/storage/app_database.dart';
 import 'package:bilisail/features/settings/application/settings_controller.dart';
 import 'package:bilisail/features/settings/data/sqlite_settings_repository.dart';
@@ -70,94 +65,29 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    final section = find
+        .ancestor(of: find.text('界面缩放'), matching: find.byType(Column))
+        .first;
+    Finder choice(String label) => find.descendant(
+      of: section,
+      matching: find.widgetWithText(ChoiceChip, label),
+    );
     final screen = find.byType(SettingsScreen);
     final state = tester.state(screen);
     for (final (label, scale) in [
       ('150%', InterfaceScalePreference.percent150),
       ('自动', InterfaceScalePreference.automatic),
     ]) {
-      await chooseSetting(tester, '界面缩放', label);
+      final chip = choice(label);
+      await tester.ensureVisible(chip);
+      await tester.pumpAndSettle();
+      await tester.tap(chip);
+      await tester.pumpAndSettle();
       expect((await repository.load()).interfaceScale, scale);
-      expect(
-        find.widgetWithText(SettingChoice<InterfaceScalePreference>, label),
-        findsOneWidget,
-      );
+      expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
       expect(tester.state(screen), same(state));
     }
   });
-
-  testWidgets(
-    'TV focus outlines controls but skips the full picture at fractional scales',
-    (tester) async {
-      tester.view.devicePixelRatio = 2;
-      tester.view.physicalSize = const Size(1920, 1080);
-      addTearDown(tester.view.reset);
-      final container = ProviderContainer(
-        overrides: [
-          settingsRepositoryProvider.overrideWithValue(
-            MemorySettingsRepository(),
-          ),
-        ],
-      );
-      addTearDown(container.dispose);
-      final picture = FocusNode();
-      final control = FocusNode();
-      addTearDown(picture.dispose);
-      addTearDown(control.dispose);
-      await tester.pumpWidget(
-        UncontrolledProviderScope(
-          container: container,
-          child: InterfaceScale(
-            child: Directionality(
-              textDirection: TextDirection.ltr,
-              child: TelevisionFocusOutline(
-                enabled: true,
-                child: Focus(
-                  focusNode: picture,
-                  autofocus: true,
-                  child: Center(
-                    child: Focus(
-                      focusNode: control,
-                      child: const SizedBox.square(dimension: 48),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final outline = find.byType(CustomPaint);
-      final settings = container.read(settingsControllerProvider.notifier);
-      for (final scale in [
-        InterfaceScalePreference.percent90,
-        InterfaceScalePreference.percent110,
-        InterfaceScalePreference.percent175,
-        InterfaceScalePreference.automatic,
-      ]) {
-        await settings.setInterfaceScale(scale);
-        await tester.pumpAndSettle();
-        expect(picture.hasPrimaryFocus, isTrue);
-        expect(outline, paintsNothing, reason: scale.name);
-
-        control.requestFocus();
-        await tester.pumpAndSettle();
-        expect(control.hasPrimaryFocus, isTrue);
-        expect(
-          outline,
-          paints
-            ..rrect()
-            ..rrect(color: const Color(0xFFFFDF68)),
-        );
-
-        picture.requestFocus();
-        await tester.pumpAndSettle();
-        expect(picture.hasPrimaryFocus, isTrue);
-        expect(outline, paintsNothing, reason: scale.name);
-      }
-    },
-  );
 
   testWidgets(
     'layout, paint, hits and insets use the same scale across changes',

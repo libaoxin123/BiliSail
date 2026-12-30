@@ -19,7 +19,6 @@ final class DynamicAuthorRepository
   final authorCalls =
       <
         ({
-          DynamicAuthorSource source,
           String? cursor,
           RequestCancellation cancellation,
           Completer<DynamicAuthorPage> result,
@@ -43,13 +42,11 @@ final class DynamicAuthorRepository
   @override
   Future<DynamicAuthorPage> loadDynamicAuthors({
     required String scope,
-    DynamicAuthorSource source = DynamicAuthorSource.recent,
     String? cursor,
     required RequestCancellation cancellation,
   }) {
     final result = Completer<DynamicAuthorPage>();
     authorCalls.add((
-      source: source,
       cursor: cursor,
       cancellation: cancellation,
       result: result,
@@ -57,10 +54,7 @@ final class DynamicAuthorRepository
     if (!deferAuthors) {
       result.complete(
         DynamicAuthorPage([
-          if (source == DynamicAuthorSource.recent)
-            for (var i = 1; i <= 40; i++) author(i)
-          else
-            for (var i = 41; i <= 80; i++) author(i).withoutUpdate(),
+          for (var i = 1; i <= 40; i++) author(i),
         ], hasMore: false),
       );
     }

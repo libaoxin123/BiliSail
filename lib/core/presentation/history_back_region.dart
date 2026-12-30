@@ -280,18 +280,15 @@ class _HistoryBackRegionState extends State<HistoryBackRegion>
     final builder = widget.iosTransitionBuilder;
     return AnimatedBuilder(
       animation: _progress,
-      child: BackGestureScope(
-        active: _previewing || BackGestureScope.activeOf(context),
-        child:
-            builder?.call(
-              _progress,
-              _previewing &&
-                  widget.iosPreviewAvailable &&
-                  !shouldReduceMotion(context),
-              widget.child,
-            ) ??
+      child:
+          builder?.call(
+            _progress,
+            _previewing &&
+                widget.iosPreviewAvailable &&
+                !shouldReduceMotion(context),
             widget.child,
-      ),
+          ) ??
+          widget.child,
       builder: (context, child) => Transform.translate(
         // Only a small displacement for in-place steps with no separate page.
         offset: Offset(

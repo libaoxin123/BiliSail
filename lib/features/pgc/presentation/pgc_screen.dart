@@ -7,23 +7,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/content_link.dart';
-import '../../../shared/ui/app_transitions.dart';
 import '../../../shared/ui/content_link_scope.dart';
 
 import '../../../core/input/input_stroke.dart';
-import '../../../core/network/api_requests.dart';
 import '../../../domain/video.dart';
 import '../../../domain/playback_mode.dart';
 import '../../../domain/responsive_layout_settings.dart';
 import '../../../core/input/shortcut_dispatcher.dart';
 import '../../../core/presentation/input_scope.dart';
-import '../../../core/presentation/television_playback_scope.dart';
-import '../../../shared/ui/television_playback_layout.dart';
 import '../../playback/application/playback_session.dart';
-import '../../playback/domain/casting.dart';
 import '../../../shared/ui/playback_page_commands.dart';
-import '../../../shared/ui/playback_navigation.dart';
-import '../../../shared/ui/episode_list.dart';
 import '../../../shared/ui/playback_layout_builder.dart';
 import '../../../shared/ui/playback_split_layout.dart';
 import '../../../shared/ui/width_layout_builder.dart';
@@ -34,11 +27,8 @@ import '../../../shared/ui/app_cover_image.dart';
 import '../../../shared/ui/workspace_link.dart';
 import '../../../shared/ui/app_notice.dart';
 import '../../../shared/ui/playback_page_layout.dart';
-import '../../../shared/ui/playback_sidebar_toggle.dart';
-import '../../../shared/ui/sliver_bottom_inset.dart';
 import '../../../shared/ui/scroll_collapsing_header.dart';
 import '../../../shared/ui/playback_info_tabs.dart';
-import '../../../shared/ui/playback_selection_area.dart';
 import '../../../shared/ui/comment_detail_builder.dart';
 import '../../../domain/course_address.dart';
 import '../../../shared/ui/state_view.dart';
@@ -71,7 +61,6 @@ final class PgcScreen extends ConsumerStatefulWidget {
     this.defaultShowComments = false,
     this.autoCollapseSidebar = false,
     required this.playerBuilder,
-    this.onTitleAvailable,
     this.onEpisodeChanged,
     this.onOpenSeason,
     this.commentsBuilder,
@@ -84,7 +73,6 @@ final class PgcScreen extends ConsumerStatefulWidget {
   final bool? defaultShowComments;
   final bool autoCollapseSidebar;
   final PgcPlayerBuilder playerBuilder;
-  final ValueChanged<String>? onTitleAvailable;
   final ValueChanged<PgcEpisode>? onEpisodeChanged;
   final ValueChanged<PgcSeasonSummary>? onOpenSeason;
   final PgcCommentsBuilder? commentsBuilder;
@@ -99,13 +87,14 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
   late PgcLocator _locator;
   int? _tab;
   bool? _infoVisibilityOverride;
+  bool _wide = false;
   ({PgcSeasonId season, bool expanded})? _descriptionOverride;
   ContentLink? _contentLink;
 
   String get _kind => widget.course ? '课程' : '影视';
 
   bool get _infoVisible =>
-      _infoVisibilityOverride ?? !widget.autoCollapseSidebar;
+      _infoVisibilityOverride ?? !(_wide && widget.autoCollapseSidebar);
 
   @override
   void didChangeDependencies() {
@@ -251,54 +240,34 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
     }
     final tab = _tab ?? 0;
     if (_locator.seasonId == null && _locator.episodeId == null) {
-      return PlaybackNavigation.placeholder(
-        context,
-        StateView.empty(message: widget.course ? '缺少课程或课时编号' : '缺少剧集或作品编号'),
+      return StateView.empty(
+        message: widget.course ? '缺少课程或课时编号' : '缺少剧集或作品编号',
       );
     }
     final state = ref.watch(pgcControllerProvider(_locator));
     final season = state.season;
     if (season == null) {
-      return PlaybackNavigation.placeholder(
-        context,
-        state.loading
-            ? StateView.loading(message: '正在加载$_kind详情…')
-            : StateView.error(
-                message: state.message ?? '$_kind详情暂时无法加载',
-                onAction: () =>
-                    ref.read(pgcControllerProvider(_locator).notifier).load(),
-              ),
+      if (state.loading) {
+        return StateView.loading(message: '正在加载$_kind详情…');
+      }
+      return StateView.error(
+        message: state.message ?? '$_kind详情暂时无法加载',
+        onAction: () =>
+            ref.read(pgcControllerProvider(_locator).notifier).load(),
       );
     }
-    widget.onTitleAvailable?.call(season.title);
     final selected = state.selectedEpisode;
     final player = _player(season, selected);
-    final tv = TelevisionPlaybackScope.maybeOf(context);
-    void showTab(int index) {
-      if (tv != null && !tv.showingDetails) tv.toggleDetails();
-      setState(() => _tab = index);
-    }
-
     return PlaybackPageCommands(
-      episodePicker: season.episodes.isEmpty
-          ? null
-          : (close) => _episodePicker(context, season, selected, (episode) {
-              close();
-              _selectEpisode(episode);
-            }),
-      castingEpisodes: season.course ? null : _castingEpisodes(season),
       previousPart: () => _stepEpisode(season, selected, -1),
       nextPart: () => _stepEpisode(season, selected, 1),
-      hasPrevious:
-          selected != null && adjacentPgcEpisode(season, selected, -1) != null,
       hasNext:
           selected != null && adjacentPgcEpisode(season, selected, 1) != null,
       onCompleted: () => _stepEpisode(season, selected, 1, completed: true),
       onLoopCompleted: () =>
           _stepEpisode(season, selected, 1, completed: true, loop: true),
-      toggleInfo: tv?.toggleDetails ?? _toggleInfo,
+      toggleInfo: _toggleInfo,
       toggleDescription: () {
-        if (tv != null) return showTab(0);
         if (_infoVisible &&
             PlaybackSplitLayout.readInfoBelow(_sidebarKey.currentContext)) {
           _toggleDescription(season.id, below: true);
@@ -309,17 +278,17 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
           _tab = 0;
         });
       },
-      toggleComments: tv != null
-          ? () => showTab(1)
-          : () => setState(() {
-              _tab = _infoVisible && tab == 1 ? 0 : 1;
-              _infoVisibilityOverride = true;
-            }),
+      toggleComments: () => setState(() {
+        _tab = _infoVisible && tab == 1 ? 0 : 1;
+        _infoVisibilityOverride = true;
+      }),
       child: WidthLayoutBuilder(
         builder: (context, width) {
-          final layout = ResponsiveLayoutScope.of(context);
-          final wide = tv != null || width >= layout.playbackSideBySideWidth;
-          final showInfo = tv?.showingDetails ?? _infoVisible;
+          final wide =
+              width >=
+              ResponsiveLayoutScope.of(context).playbackSideBySideWidth;
+          _wide = wide;
+          final showInfo = _infoVisible;
           final info = Material(
             key: _sidebarKey,
             color: Theme.of(context).colorScheme.surface,
@@ -435,7 +404,6 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
                                   const SliverToBoxAdapter(
                                     child: SizedBox(height: 24),
                                   ),
-                                  const SliverBottomInset(),
                                 ],
                               ),
                             },
@@ -448,64 +416,47 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
               ],
             ),
           );
-          if (tv != null) {
-            return TelevisionPlaybackLayout(
-              scope: tv,
-              player: player,
-              info: info,
-            );
-          }
           return PlaybackLayoutBuilder(
             builder: (context, constraints, listening) =>
-                PlaybackLayoutSnapshot(
-                  allowCollapse:
-                      !wide &&
-                      !listening &&
-                      !widget.course &&
-                      selected?.playable == true,
-                  builder: (context, dimensions, collapsedAction) =>
-                      PlaybackPageLayout(
-                        collapsedAction: collapsedAction,
-                        splitPage: widget.course
-                            ? PlaybackSplitPage.course
-                            : PlaybackSplitPage.pgc,
-                        wide: wide,
-                        sidebarWidth: layout.playbackSidebarWidth,
-                        showInfo: showInfo,
-                        listening: listening,
-                        dimensions: dimensions,
-                        collapsedHeight:
-                            listening && constraints.maxHeight.isFinite
-                            ? PlaybackLayoutBuilder.listeningHeight(
-                                constraints.maxHeight,
-                              )
-                            : math.min(
-                                constraints.maxWidth * 9 / 16,
-                                constraints.maxHeight.isFinite
-                                    ? constraints.maxHeight * 0.55
-                                    : constraints.maxWidth * 9 / 16,
-                              ),
-                        contentKey: season.id,
-                        summaryIdentity: (season, selected),
-                        summaryBuilder: (context, {required measuring}) =>
-                            Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 20,
-                                vertical: 16,
-                              ),
-                              child: _summary(
-                                context,
-                                season,
-                                selected,
-                                below: true,
-                                measuring: measuring,
-                              ),
-                            ),
-                        player: player,
-                        info: info,
-                        toggleInfo: _toggleInfo,
-                        toggleTooltip: showInfo ? '收起$_kind信息' : '展开$_kind信息',
+                PlaybackVideoDimensions(
+                  builder: (context, dimensions) => PlaybackPageLayout(
+                    splitPage: widget.course
+                        ? PlaybackSplitPage.course
+                        : PlaybackSplitPage.pgc,
+                    wide: wide,
+                    showInfo: showInfo,
+                    listening: listening,
+                    dimensions: dimensions,
+                    collapsedHeight: listening && constraints.maxHeight.isFinite
+                        ? PlaybackLayoutBuilder.listeningHeight(
+                            constraints.maxHeight,
+                          )
+                        : math.min(
+                            constraints.maxWidth * 9 / 16,
+                            constraints.maxHeight.isFinite
+                                ? constraints.maxHeight * 0.55
+                                : constraints.maxWidth * 9 / 16,
+                          ),
+                    contentKey: season.id,
+                    summaryIdentity: (season, selected),
+                    summaryBuilder: (context, {required measuring}) => Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 20,
+                        vertical: 16,
                       ),
+                      child: _summary(
+                        context,
+                        season,
+                        selected,
+                        below: true,
+                        measuring: measuring,
+                      ),
+                    ),
+                    player: player,
+                    info: info,
+                    toggleInfo: _toggleInfo,
+                    toggleTooltip: showInfo ? '收起$_kind信息' : '展开$_kind信息',
+                  ),
                 ),
           );
         },
@@ -528,27 +479,27 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
           color: widget.course && episode?.playable != true
               ? Theme.of(context).colorScheme.surfaceContainer
               : Colors.black,
-          child: episode != null && episode.playable
+          child: episode == null
+              ? StateView.empty(
+                  message: widget.course ? '这门课程暂无课时' : '这个作品暂无可选择的剧集',
+                  icon: widget.course
+                      ? Icons.school_outlined
+                      : Icons.movie_outlined,
+                )
+              : episode.playable
+              // Keep inherited dependencies on this element, so settings/theme
+              // updates still reach the injected player without sidebar rebuilds.
               ? builder(context, season, episode)
-              : PlaybackInfoPlaceholder(
-                  child: episode == null
-                      ? StateView.empty(
-                          message: widget.course ? '这门课程暂无课时' : '这个作品暂无可选择的剧集',
-                          icon: widget.course
-                              ? Icons.school_outlined
-                              : Icons.movie_outlined,
-                        )
-                      : StateView.empty(
-                          message: episode.unavailableReason,
-                          icon: Icons.lock_outline,
-                          actionLabel: '登录已购账号',
-                          onAction:
-                              widget.course &&
-                                  !episode.available &&
-                                  !ref.read(authControllerProvider).isSignedIn
-                              ? widget.onLogin
-                              : null,
-                        ),
+              : StateView.empty(
+                  message: episode.unavailableReason,
+                  icon: Icons.lock_outline,
+                  actionLabel: '登录已购账号',
+                  onAction:
+                      widget.course &&
+                          !episode.available &&
+                          !ref.read(authControllerProvider).isSignedIn
+                      ? widget.onLogin
+                      : null,
                 ),
         ),
       );
@@ -677,14 +628,12 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Expanded(
-                child: PlaybackSelectionArea(
-                  child: ContentTransition.arrival(
-                    child: Text(
-                      season.title,
-                      style: text.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                        height: 32 / 16,
-                      ),
+                child: SelectionArea(
+                  child: Text(
+                    season.title,
+                    style: text.titleMedium?.copyWith(
+                      fontWeight: FontWeight.w500,
+                      height: 32 / 16,
                     ),
                   ),
                 ),
@@ -771,137 +720,13 @@ final class _PgcScreenState extends ConsumerState<PgcScreen> {
         key: ValueKey('pgc-season-episodes-${season.seasonId}'),
         season: season,
         selected: selected,
-        onSelect: _selectEpisode,
+        onSelect: (episode) {
+          final changed = ref
+              .read(pgcControllerProvider(_locator).notifier)
+              .selectEpisode(episode.id);
+          if (changed) widget.onEpisodeChanged?.call(episode);
+        },
       );
-
-  Widget _episodePicker(
-    BuildContext context,
-    PgcSeason season,
-    PgcEpisode? selected,
-    ValueChanged<PgcEpisode> onSelect, {
-    bool requirePlayable = false,
-  }) {
-    final height = episodeTitleHeight(context);
-    return EpisodeList(
-      current: selected?.id,
-      rows: [
-        for (final section in season.episodeGroups.entries) ...[
-          if (season.episodeGroups.length > 1)
-            (
-              id: section.key,
-              height: height,
-              build: (_) => EpisodeTitle(section.key),
-            ),
-          for (final episode in section.value)
-            (
-              id: episode.id,
-              height: height,
-              build: (_) => EpisodeTitle(
-                episode.displayTitle,
-                selected: selected?.id == episode.id,
-                onTap: !requirePlayable || episode.playable
-                    ? () => onSelect(episode)
-                    : null,
-              ),
-            ),
-        ],
-      ],
-    );
-  }
-
-  CastingEpisodes _castingEpisodes(PgcSeason season) {
-    final locator = _locator;
-    final epochOf = ref.read(sessionEpochProvider);
-    final epoch = epochOf();
-    bool active() => mounted && _locator == locator && epochOf() == epoch;
-    PgcEpisode? currentEpisode(CastMediaRequest current) {
-      if (!active() ||
-          current.isLive ||
-          (current.seasonId != null && current.seasonId != season.seasonId)) {
-        return null;
-      }
-      final cid = current.cid;
-      final id = current.episodeId;
-      if (id == null) {
-        return cid == null
-            ? null
-            : season.episodes
-                  .where((episode) => episode.cid == cid)
-                  .singleOrNull;
-      }
-      final episode = season.episode(PgcEpisodeId(id));
-      return cid == null || episode?.cid == cid ? episode : null;
-    }
-
-    String title(PgcEpisode episode) =>
-        '${season.title} · ${episode.displayTitle}';
-
-    CastingEpisode target(CastMediaRequest current, PgcEpisode episode) => (
-      request: CastMediaRequest(
-        episodeId: episode.episodeId,
-        seasonId: season.seasonId,
-        aid: episode.aid,
-        bvid: episode.bvid,
-        cid: episode.cid,
-        quality: current.quality,
-        speed: current.speed,
-        danmakuEnabled: current.danmakuEnabled,
-      ),
-      title: title(episode),
-    );
-
-    return CastingEpisodes(
-      titleFor: (current) => switch (currentEpisode(current)) {
-        final episode? => title(episode),
-        null => null,
-      },
-      canPick: (current) {
-        final selected = currentEpisode(current);
-        return selected != null &&
-            season.episodes.any(
-              (episode) => episode.playable && episode.id != selected.id,
-            );
-      },
-      picker: (current, onSelect) {
-        final selected = currentEpisode(current);
-        if (selected == null) return null;
-        return Builder(
-          builder: (context) =>
-              _episodePicker(context, season, selected, (episode) {
-                if (active() && episode.id != selected.id) {
-                  onSelect(target(current, episode));
-                }
-              }, requirePlayable: true),
-        );
-      },
-      next:
-          (
-            current, {
-            required mode,
-            required continuousPlayback,
-            required videoContinuation,
-            required isCurrent,
-          }) async {
-            final loop = mode == PlaybackMode.listLoop;
-            final selected = currentEpisode(current);
-            if (selected == null ||
-                !isCurrent() ||
-                (!loop &&
-                    (mode != PlaybackMode.continuous || !continuousPlayback))) {
-              return null;
-            }
-            final episode = adjacentPgcEpisode(season, selected, 1, loop: loop);
-            return episode == null ? null : target(current, episode);
-          },
-    );
-  }
-
-  void _selectEpisode(PgcEpisode episode) {
-    final changed = ref
-        .read(pgcControllerProvider(_locator).notifier)
-        .selectEpisode(episode.id);
-    if (changed) widget.onEpisodeChanged?.call(episode);
-  }
 
   Widget _stat(BuildContext context, IconData icon, String label) => Row(
     mainAxisSize: MainAxisSize.min,
@@ -941,7 +766,7 @@ final class _PgcDescription extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const SizedBox(height: 8),
-        PlaybackSelectionArea(
+        SelectionArea(
           child: Text(
             text,
             maxLines: expanded ? null : 2,

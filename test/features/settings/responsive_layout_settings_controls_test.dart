@@ -98,13 +98,10 @@ void main() {
           writes++;
         },
       );
-      expect(find.text('默认规则：2 列 286、3 列 492、4 列 1100 起'), findsOneWidget);
       await tester.tap(find.text('视频卡片列数阈值'));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('video-grid-column-2')));
-      await tester.pump();
       final exact = find.byKey(const ValueKey('video-grid-exact-width'));
-      expect(tester.widget<TextFormField>(exact).controller?.text, '286');
       await tester.enterText(exact, '500');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
@@ -126,10 +123,6 @@ void main() {
       await tester.tap(find.text('视频卡片列数阈值'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('恢复默认'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('video-grid-column-2')));
-      await tester.pump();
-      expect(tester.widget<TextFormField>(exact).controller?.text, '286');
       await tester.tap(find.text('保存'));
       await tester.pumpAndSettle();
       expect(saved, isNull);

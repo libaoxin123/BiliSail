@@ -1,5 +1,4 @@
 import '../support/material_tooltip_finder.dart';
-import '../support/playback_info_finder.dart';
 
 import 'dart:async';
 
@@ -86,59 +85,6 @@ final _season = PgcSeason(
 );
 
 void main() {
-  for (final platform in [
-    TargetPlatform.android,
-    TargetPlatform.iOS,
-    TargetPlatform.windows,
-  ]) {
-    testWidgets(
-      '${platform.name} Back restores collapsed video info before leaving playback',
-      (tester) async {
-        final harness = await _mount(tester, platform: platform);
-        final player = find.byKey(const ValueKey('test-player'));
-        final element = tester.element(player);
-        final location = harness.router.routeInformationProvider.value.uri;
-
-        Future<void> back() async {
-          switch (platform) {
-            case TargetPlatform.iOS:
-              await tester.dragFrom(const Offset(5, 300), const Offset(500, 0));
-            case TargetPlatform.windows:
-              await _mouseBack(tester);
-            default:
-              await tester.binding.handlePopRoute();
-          }
-          await tester.pumpAndSettle();
-        }
-
-        for (final size in const [
-          Size(390, 844),
-          Size(844, 390),
-          Size(1200, 700),
-        ]) {
-          tester.view.physicalSize = size;
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull, reason: 'resize $size');
-          togglePlaybackInfo(tester, findPlaybackInfo('收起视频信息'));
-          await tester.pumpAndSettle();
-          expect(tester.takeException(), isNull, reason: 'collapse $size');
-          expect(find.byType(PlaybackInfoTabs), findsNothing);
-
-          await back();
-          expect(tester.takeException(), isNull, reason: 'back $size');
-          expect(findPlaybackInfo('收起视频信息'), findsOneWidget);
-          expect(find.text('共 3 条回复 ›'), findsOneWidget);
-          expect(tester.element(player), same(element));
-          expect(harness.router.routeInformationProvider.value.uri, location);
-        }
-        await back();
-        expect(player, findsNothing);
-        expect(find.text('首页内容'), findsOneWidget);
-      },
-      variant: TargetPlatformVariant.only(platform),
-    );
-  }
-
   for (final pgc in [false, true]) {
     testWidgets(
       '${pgc ? 'PGC' : 'video'} content link opens comments with sidebar auto-collapse on',
@@ -151,7 +97,7 @@ void main() {
             comment: CommentLocation('10', replyId: '11'),
           ),
         );
-        expect(findPlaybackInfo(pgc ? '收起影视信息' : '收起视频信息'), findsOneWidget);
+        expect(findMaterialTooltip(pgc ? '收起影视信息' : '收起视频信息'), findsOneWidget);
         expect(find.text('评论详情'), findsOneWidget);
         expect(find.text('二级回复').hitTestable(), findsOneWidget);
         expect(harness.repo.locates, 1);
@@ -323,14 +269,6 @@ void main() {
       await tester.pumpAndSettle();
       await _openDetail(tester);
 
-      togglePlaybackInfo(tester, findPlaybackInfo('收起影视信息'));
-      await tester.pumpAndSettle();
-      expect(find.text('评论详情'), findsNothing);
-      await _mouseBack(tester, viewId: window.viewId);
-      await tester.pumpAndSettle();
-      expect(find.text('评论详情'), findsOneWidget);
-      expect(window.disposed, isFalse);
-
       await _mouseBack(tester, viewId: window.viewId);
       await tester.pumpAndSettle();
       expect(find.text('评论详情'), findsNothing);
@@ -479,7 +417,6 @@ _mount(
                   context, {
                   required child,
                   required playback,
-                  required playbackTitle,
                   required keepPlaybackMounted,
                   required activationToken,
                   required onClose,
@@ -487,7 +424,6 @@ _mount(
                   required onHome,
                   required onError,
                 }) => DesktopPlaybackWindow(
-                  title: playbackTitle,
                   keepPlaybackMounted: keepPlaybackMounted,
                   windowFactory: windows.call,
                   activationToken: activationToken,
@@ -496,7 +432,6 @@ _mount(
                   playback: playback == null
                       ? null
                       : WorkspacePlaybackWindow(
-                          title: playbackTitle,
                           theme: ThemeData(),
                           shortcuts: shortcuts,
                           onClose: onClose,
@@ -644,12 +579,10 @@ class _Comments extends Fake
   @override
   Future<CommentPage> replies(
     String oid,
-    CommentEntry thread,
+    String rootId,
     int page,
-    RequestCancellation cancellation, {
-    required CommentSort? sort,
-    String? cursor,
-  }) async {
+    RequestCancellation cancellation,
+  ) async {
     replyCancellation = cancellation;
     return pending?.future ??
         Future.value(const CommentPage(items: [_reply], hasMore: false));

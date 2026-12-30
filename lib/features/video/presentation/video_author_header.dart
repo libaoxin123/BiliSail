@@ -16,16 +16,10 @@ final class VideoAuthorHeader extends ConsumerWidget {
   const VideoAuthorHeader({
     super.key,
     required this.video,
-    this.compact = false,
-    this.sidebar = false,
     this.onLogin,
     this.onOpenUser,
   });
-  static const compactInlineWidth = 280.0;
-
   final VideoDetail video;
-  final bool compact;
-  final bool sidebar;
   final VoidCallback? onLogin;
   final ValueChanged<UserId>? onOpenUser;
 
@@ -58,17 +52,10 @@ final class VideoAuthorHeader extends ConsumerWidget {
     final openAuthor = userId?.isValid == true && onOpenUser != null
         ? () => onOpenUser!(userId!)
         : null;
-    final statistics = Text(
-      '${compactCount(author?.followerCount)}粉丝 · '
-      '${compactCount(author?.likeCount)}获赞',
-      style: theme.textTheme.bodySmall,
-    );
-    final identityFit = sidebar ? FlexFit.loose : FlexFit.tight;
     final identity = InkWell(
       onTap: openAuthor,
       onTertiaryTapUp: WorkspaceLinkScope.middleClick(context, openAuthor),
       child: Row(
-        mainAxisSize: sidebar ? MainAxisSize.min : MainAxisSize.max,
         children: [
           NetworkAvatar(
             url: video.summary.authorAvatarUrl,
@@ -76,8 +63,7 @@ final class VideoAuthorHeader extends ConsumerWidget {
             radius: 21,
           ),
           const SizedBox(width: 10),
-          Flexible(
-            fit: identityFit,
+          Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -88,43 +74,38 @@ final class VideoAuthorHeader extends ConsumerWidget {
                   style: theme.textTheme.titleSmall?.copyWith(height: 16 / 14),
                 ),
                 const SizedBox(height: 3),
-                if (compact)
-                  FittedBox(fit: BoxFit.scaleDown, child: statistics)
-                else
-                  statistics,
+                Text(
+                  '${compactCount(author?.followerCount)}粉丝 · '
+                  '${compactCount(author?.likeCount)}获赞',
+                  style: theme.textTheme.bodySmall,
+                ),
               ],
             ),
           ),
         ],
       ),
     );
-    final leadingIdentity = sidebar
-        ? Align(alignment: AlignmentDirectional.centerStart, child: identity)
-        : identity;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
             // Large text keeps the statistics legible without squeezing the button.
-            if (button == null) return leadingIdentity;
-            if ((!sidebar &&
-                    constraints.maxWidth <
-                        (compact ? compactInlineWidth : 300)) ||
+            if (button == null) return identity;
+            if (constraints.maxWidth < 300 ||
                 MediaQuery.textScalerOf(context).scale(14) > 20) {
               return Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  leadingIdentity,
+                  identity,
                   const SizedBox(height: 8),
                   Align(alignment: Alignment.centerRight, child: button),
                 ],
               );
             }
             return Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Flexible(fit: identityFit, child: identity),
+                Expanded(child: identity),
                 const SizedBox(width: 8),
                 button,
               ],

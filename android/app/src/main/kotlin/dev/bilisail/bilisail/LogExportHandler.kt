@@ -26,11 +26,9 @@ internal class LogExportHandler(private val activity: Activity, messenger: Binar
 
     private fun handle(call: MethodCall, result: MethodChannel.Result) {
         if (call.method == "deviceInfo") {
-            StartupLog.afterWrites {
-                result.success(mapOf("manufacturer" to Build.MANUFACTURER, "model" to Build.MODEL,
-                    "androidVersion" to Build.VERSION.RELEASE, "androidSdk" to Build.VERSION.SDK_INT,
-                    "supportedAbis" to Build.SUPPORTED_ABIS.toList()))
-            }
+            result.success(mapOf("manufacturer" to Build.MANUFACTURER, "model" to Build.MODEL,
+                "androidVersion" to Build.VERSION.RELEASE, "androidSdk" to Build.VERSION.SDK_INT,
+                "supportedAbis" to Build.SUPPORTED_ABIS.toList()))
             return
         }
         if (call.method != "save") { result.notImplemented(); return }

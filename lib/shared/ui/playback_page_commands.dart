@@ -7,38 +7,6 @@ import '../../core/input/shortcut_dispatcher.dart';
 import '../../domain/shortcut_command.dart';
 import '../../core/presentation/input_scope.dart';
 import '../../core/presentation/workspace_activity.dart';
-import '../../domain/playback_mode.dart';
-import '../../domain/video_continuation.dart';
-import '../../features/playback/domain/casting.dart';
-
-typedef CastingEpisode = ({CastMediaRequest request, String title});
-
-final class CastingEpisodes {
-  const CastingEpisodes({
-    required this.canPick,
-    required this.titleFor,
-    required this.picker,
-    required this.next,
-    this.isInteractive,
-  });
-
-  final bool Function(CastMediaRequest current) canPick;
-  final String? Function(CastMediaRequest current) titleFor;
-  final bool Function(CastMediaRequest current)? isInteractive;
-  final Widget? Function(
-    CastMediaRequest current,
-    ValueChanged<CastingEpisode> onSelect,
-  )
-  picker;
-  final Future<CastingEpisode?> Function(
-    CastMediaRequest current, {
-    required PlaybackMode mode,
-    required bool continuousPlayback,
-    required VideoContinuation videoContinuation,
-    required bool Function() isCurrent,
-  })
-  next;
-}
 
 class PlaybackPageCommands extends StatelessWidget {
   const PlaybackPageCommands({
@@ -47,28 +15,22 @@ class PlaybackPageCommands extends StatelessWidget {
     required this.nextPart,
     required this.toggleInfo,
     required this.child,
-    this.hasPrevious = false,
     this.hasNext = false,
     this.onCompleted,
+    this.onRelatedCompleted,
     this.onLoopCompleted,
     this.completedOverlay,
-    this.episodePicker,
-    this.castingEpisodes,
     this.toggleDescription,
     this.toggleComments,
-    this.panelsInFullScreen = false,
   });
   final VoidCallback previousPart, nextPart, toggleInfo;
   final VoidCallback? toggleDescription, toggleComments;
-
-  /// True while the fullscreen route itself hosts the page's panels.
-  final bool panelsInFullScreen;
   final Widget child;
-  final bool hasPrevious, hasNext;
-  final FutureOr<void> Function()? onCompleted, onLoopCompleted;
+  final bool hasNext;
+  final FutureOr<void> Function()? onCompleted,
+      onRelatedCompleted,
+      onLoopCompleted;
   final Widget? completedOverlay;
-  final Widget Function(VoidCallback close)? episodePicker;
-  final CastingEpisodes? castingEpisodes;
   static PlaybackPageCommands? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<_PageCommands>()?.commands;
   @override
@@ -87,8 +49,7 @@ class PlaybackPageCommands extends StatelessWidget {
       ])
         command: (stroke) {
           if (stroke.phase != InputPhase.down) return CommandOutcome.noOp;
-          if (!panelsInFullScreen &&
-              command != ShortcutAction.previousPart &&
+          if (command != ShortcutAction.previousPart &&
               command != ShortcutAction.nextPart) {
             InputScope.of<Object>(context)?.dispatcher.beforeNavigation();
           }

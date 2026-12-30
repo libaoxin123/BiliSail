@@ -2,8 +2,6 @@ import 'dart:math' as math;
 
 import 'package:material_ui/material_ui.dart';
 
-import '../../../core/presentation/television_scope.dart';
-
 import '../../../shared/ui/smooth_scroll_behavior.dart';
 import '../../../shared/ui/scroll_boundary_handoff.dart';
 import '../../../shared/ui/video_card.dart' show durationLabel;
@@ -32,10 +30,6 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
 
   final ScrollController _scroll = ScrollController();
   final ScrollController _groupScroll = ScrollController();
-  final _episodeScope = FocusScopeNode(
-    traversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
-    directionalTraversalEdgeBehavior: TraversalEdgeBehavior.parentScope,
-  );
   late String _group;
   bool _descending = false;
   bool _grid = false;
@@ -61,7 +55,6 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
 
   @override
   void dispose() {
-    _episodeScope.dispose();
     _scroll.dispose();
     _groupScroll.dispose();
     _groupHovered.dispose();
@@ -93,16 +86,15 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final scaler = MediaQuery.textScalerOf(context);
-    final television = TelevisionScope.active(context);
     final listRowHeight = math.max(
-      television ? 48.0 : _listRowHeight,
+      _listRowHeight,
       scaler.scale(_listRowHeight),
     );
     final gridRowHeight = math.max(
       _gridRowHeight,
       scaler.scale(_gridRowHeight),
     );
-    final groupHeight = math.max(television ? 54.0 : 42.0, scaler.scale(42));
+    final groupHeight = math.max(42.0, scaler.scale(42));
     final groups = widget.season.episodeGroups;
     if (groups.isNotEmpty && !groups.containsKey(_group)) {
       _group = groups.keys.first;
@@ -121,7 +113,7 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
         episodes[_descending ? episodes.length - 1 - index : index];
     _queueScroll(selectedIndex, listRowHeight, gridRowHeight);
     final currentIndex = widget.season.episodePosition(widget.selected?.id);
-    final panel = DecoratedBox(
+    return DecoratedBox(
       decoration: BoxDecoration(
         color: colors.surfaceContainerLow,
         borderRadius: BorderRadius.circular(6),
@@ -225,7 +217,6 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
                   child: _grid
                       ? GridView.builder(
                           key: const ValueKey('pgc-episode-grid'),
-                          padding: EdgeInsets.zero,
                           controller: _scroll,
                           itemCount: episodes.length,
                           gridDelegate:
@@ -243,7 +234,6 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
                         )
                       : ListView.builder(
                           key: const ValueKey('pgc-episode-list'),
-                          padding: EdgeInsets.zero,
                           controller: _scroll,
                           itemExtent: listRowHeight,
                           itemCount: episodes.length,
@@ -264,11 +254,6 @@ final class _PgcEpisodePanelState extends State<PgcEpisodePanel> {
         ),
       ),
     );
-    // Directional traversal prefers the current scrollable. Let the section
-    // buttons reach the inner list before looking for related seasons below.
-    return television
-        ? FocusScope(node: _episodeScope, skipTraversal: true, child: panel)
-        : panel;
   }
 
   Widget _tile(BuildContext context, PgcEpisode episode, {required bool grid}) {

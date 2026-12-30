@@ -6,7 +6,6 @@ import 'package:bilisail/app/shell.dart';
 import 'package:bilisail/app/workspace_tabs.dart';
 import 'package:bilisail/core/platform/detached_playback_window.dart';
 import 'package:bilisail/core/presentation/workspace_activity.dart';
-import 'package:bilisail/shared/ui/page_toolbar.dart';
 import 'package:bilisail/shared/ui/playback_navigation.dart';
 import 'package:bilisail/features/settings/domain/app_settings.dart';
 import 'package:material_ui/material_ui.dart';
@@ -20,55 +19,6 @@ import 'package:go_router/go_router.dart';
 import '../support/detached_window_fake.dart';
 
 void main() {
-  testWidgets('browser and detached titles follow their own visible pages', (
-    tester,
-  ) async {
-    final fixture = _WindowedWorkspace(tester);
-    addTearDown(fixture.dispose);
-    await tester.pumpWidget(fixture.app);
-    await tester.pumpAndSettle();
-    fixture.router.go('/video/A');
-    await tester.pumpAndSettle();
-    final window = fixture.windows.lastWindow!;
-    final first = WorkspacePageNavigation.maybeOf(
-      tester.element(_page('tab-1')),
-    )!.updateMediaTitle!;
-    first('视频 A');
-    await tester.pumpAndSettle();
-    await tester.pump(Duration.zero);
-    expect(fixture.titles, ['热门 - BiliSail']);
-    expect(window.title, '视频 A - BiliSail');
-    fixture.router.go('/history');
-    await tester.pumpAndSettle();
-    expect(fixture.titles.last, '观看历史 - BiliSail');
-    final activations = window.activationCount;
-    first('视频 A · 第二集');
-    await tester.pumpAndSettle();
-    await tester.pump(Duration.zero);
-    expect(window.title, '视频 A · 第二集 - BiliSail');
-    expect(window.activationCount, activations);
-    fixture.router.go('/video/B');
-    await tester.pumpAndSettle();
-    first('迟到的视频 A');
-    await tester.pumpAndSettle();
-    expect(window.title, 'BiliSail');
-    WorkspacePageNavigation.maybeOf(tester.element(_page('tab-1')))!
-        .updateMediaTitle!('视频 B');
-    await tester.pumpAndSettle();
-    await tester.pump(Duration.zero);
-    expect(window.title, '视频 B - BiliSail');
-    expect(fixture.titles, ['热门 - BiliSail', '观看历史 - BiliSail']);
-    expect(fixture.windows.creationCount, 1);
-    fixture.mode.value = WorkspaceNavigationMode.singlePage;
-    await tester.pumpAndSettle();
-    expect(fixture.titles.last, '视频 B - BiliSail');
-    fixture.router.go('/user/42');
-    await tester.pumpAndSettle();
-    expect(fixture.titles.last, '个人空间 - BiliSail');
-    await tester.pumpWidget(const SizedBox());
-    await tester.pumpAndSettle();
-  });
-
   testWidgets(
     'macOS browser swipe closes browsing pages and retains playback',
     (tester) async {
@@ -331,19 +281,20 @@ void main() {
         tester.view.physicalSize = Size(width, 844);
         fixture.router.go('/user/123');
         await tester.pumpAndSettle();
-        final header = find.byKey(
-          ValueKey(width >= 600 ? 'workspace-back' : 'profile-back'),
-        );
+        final header = find.byKey(const ValueKey('profile-back'));
         expect(header, findsOneWidget);
         expect(View.of(tester.element(header)).viewId, tester.view.viewId);
-        expect(header.hitTestable(), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('profile-back')).hitTestable(),
+          findsOneWidget,
+        );
         expect(find.byKey(const ValueKey('workspace-tab-strip')), findsNothing);
         expect(
           find.byKey(const ValueKey('workspace-common-tools')),
-          width >= 600 ? findsOneWidget : findsNothing,
+          findsNothing,
         );
         _expectViews(tester, [tester.view.viewId, window.viewId]);
-        await tester.tap(header);
+        await tester.tap(find.byKey(const ValueKey('profile-back')));
         await tester.pumpAndSettle();
         expect(tester.element(_page('home')), same(browser));
         expect(tester.element(_page('tab-1')), same(playback));
@@ -384,7 +335,7 @@ void main() {
       expect(find.byKey(const ValueKey('workspace-tab-strip')), findsNothing);
       expect(
         tester
-            .getSize(find.byKey(const ValueKey('workspace-integrated-header')))
+            .getSize(find.byKey(const ValueKey('dual-window-caption')))
             .height,
         44,
       );
@@ -570,7 +521,7 @@ void main() {
             findsNothing,
           );
           expect(
-            find.byKey(const ValueKey('workspace-integrated-header')),
+            find.byKey(const ValueKey('dual-window-caption')),
             findsOneWidget,
           );
         } else {
@@ -656,7 +607,6 @@ class _WindowedWorkspace {
   final mode = ValueNotifier(WorkspaceNavigationMode.dualTabs);
   final disposedPages = <String>[];
   final errors = <Object>[];
-  final titles = <String>[];
   int browserActivations = 0;
 
   late final router = GoRouter(
@@ -668,7 +618,6 @@ class _WindowedWorkspace {
           builder: (context, navigationMode, _) => BiliAppShell(
             location: state.uri.toString(),
             navigationMode: navigationMode,
-            onWindowTitleChanged: titles.add,
             onActivateBrowser: () => browserActivations++,
             windowControlsBuilder: customCaption
                 ? (_) => const SizedBox(
@@ -692,7 +641,6 @@ class _WindowedWorkspace {
                     context, {
                     required child,
                     required playback,
-                    required playbackTitle,
                     required keepPlaybackMounted,
                     required activationToken,
                     required onClose,
@@ -700,7 +648,6 @@ class _WindowedWorkspace {
                     required onHome,
                     required onError,
                   }) => DesktopPlaybackWindow(
-                    title: playbackTitle,
                     keepPlaybackMounted: keepPlaybackMounted,
                     windowFactory: windows.call,
                     activationToken: activationToken,
@@ -801,8 +748,7 @@ class _PageProbeState extends ConsumerState<_PageProbe> {
     child: Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (widget.tab.isProfile &&
-            !PageToolbarLeading.hasHeaderBackOf(context))
+        if (widget.tab.isProfile)
           IconButton(
             key: const ValueKey('profile-back'),
             onPressed: PlaybackNavigation.maybeOf(context)?.onBack,

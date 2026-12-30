@@ -8,7 +8,6 @@ import 'package:bilisail/domain/app_failure.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
 import 'package:bilisail/domain/user.dart';
 import 'package:bilisail/features/feed/data/api_home_repository.dart';
-import 'package:bilisail/features/feed/domain/dynamic_author.dart';
 import 'package:bilisail/features/feed/domain/home_channel.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -46,41 +45,6 @@ void main() {
       expect(page.items.first.hasUpdate, isTrue);
     },
   );
-
-  test('following uses the signed-in MID and relation page numbers', () async {
-    final page = await repository.loadDynamicAuthors(
-      scope: scope,
-      source: DynamicAuthorSource.following,
-      cursor: '18',
-      cancellation: RequestCancellation(),
-    );
-    expect(transport.uri.path, '/x/relation/followings');
-    expect(transport.uri.queryParameters, {
-      'vmid': '7',
-      'pn': '18',
-      'ps': '30',
-      'order': 'desc',
-    });
-    expect(page.items.single.id, const UserId('9007199254740993123'));
-    expect(page.items.single.name, '已关注的作者');
-    expect(page.items.single.avatarUrl?.scheme, 'https');
-    expect(page.items.single.hasUpdate, isFalse);
-    expect(page.hasMore, isTrue);
-    expect(page.nextCursor, '19');
-  });
-
-  test('following rejects a recent-update cursor before HTTP', () async {
-    await expectLater(
-      repository.loadDynamicAuthors(
-        scope: scope,
-        source: DynamicAuthorSource.following,
-        cursor: 'recent-offset',
-        cancellation: RequestCancellation(),
-      ),
-      throwsA(isA<AppFailure>()),
-    );
-    expect(transport.calls, 0);
-  });
 
   test('stale scope and guests are rejected before HTTP', () async {
     await expectLater(
@@ -133,17 +97,13 @@ void main() {
     expect(transport.calls, 0);
   });
 
-  for (final (source, advanceEpoch) in [
-    for (final source in DynamicAuthorSource.values)
-      for (final advanceEpoch in [false, true]) (source, advanceEpoch),
-  ]) {
+  for (final advanceEpoch in [false, true]) {
     test(
-      'pending $source read rejects account/epoch change ($advanceEpoch)',
+      'pending author read rejects account/epoch change ($advanceEpoch)',
       () async {
         transport.pending = Completer<void>();
         final load = repository.loadDynamicAuthors(
           scope: scope,
-          source: source,
           cancellation: RequestCancellation(),
         );
         if (advanceEpoch) {
@@ -169,7 +129,6 @@ void main() {
 }
 
 final class _Transport implements ApiTransport {
-  late Uri uri;
   int calls = 0;
   Completer<void>? pending;
   ApiCancellation? cancellation;
@@ -181,7 +140,6 @@ final class _Transport implements ApiTransport {
     ApiCancellation? cancellation,
   }) async {
     calls++;
-    this.uri = uri;
     this.cancellation = cancellation;
     await pending?.future;
     return ApiHttpResponse(
@@ -190,31 +148,20 @@ final class _Transport implements ApiTransport {
         utf8.encode(
           jsonEncode({
             'code': 0,
-            'data': uri.path == '/x/relation/followings'
-                ? {
-                    'total': 541,
-                    'list': [
-                      {
-                        'mid': '9007199254740993123',
-                        'uname': '已关注的作者',
-                        'face': '//i0.hdslb.com/face.jpg',
-                      },
-                    ],
-                  }
-                : {
-                    'up_list': {
-                      'items': [
-                        for (final mid in ['9007199254740993123', 7])
-                          {
-                            'mid': mid,
-                            'uname': '测试 UP 主',
-                            'face': '//i0.hdslb.com/face.jpg',
-                            'has_update': true,
-                          },
-                      ],
-                      'has_more': false,
+            'data': {
+              'up_list': {
+                'items': [
+                  for (final mid in ['9007199254740993123', 7])
+                    {
+                      'mid': mid,
+                      'uname': '测试 UP 主',
+                      'face': '//i0.hdslb.com/face.jpg',
+                      'has_update': true,
                     },
-                  },
+                ],
+                'has_more': false,
+              },
+            },
           }),
         ),
       ),

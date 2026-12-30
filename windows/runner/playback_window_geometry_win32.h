@@ -11,7 +11,6 @@
 #include "playback_window_geometry.h"
 #include "playback_window_first_show.h"
 #include "window_geometry_store.h"
-#include "window_size_constraints.h"
 
 namespace playback_window {
 
@@ -57,27 +56,17 @@ inline bool CaptureNormalBounds(
   return true;
 }
 
-using MonitorDpi = UINT (*)(HMONITOR);
-
-inline bool RestoreNormalBounds(HWND window, const GeometrySession& session,
-                                MonitorDpi monitor_dpi = nullptr) {
+inline bool RestoreNormalBounds(HWND window, const GeometrySession& session) {
   if (!session.normal()) return true;  // First window keeps the SDK default.
-  auto saved = *session.normal();
+  const auto saved = *session.normal();
   const RECT previous{static_cast<LONG>(std::lround(saved.left)),
                       static_cast<LONG>(std::lround(saved.top)),
                       static_cast<LONG>(std::lround(saved.left + saved.width)),
                       static_cast<LONG>(std::lround(saved.top + saved.height))};
   MONITORINFO monitor{};
   monitor.cbSize = sizeof(monitor);
-  const auto target = MonitorFromRect(&previous, MONITOR_DEFAULTTONEAREST);
-  if (!GetMonitorInfo(target, &monitor)) return true;
-  // Grow old undersized frames before fitting their position. The new HWND
-  // may still be on a different display from the saved playback rectangle.
-  if (monitor_dpi) {
-    const auto minimum = window_layout::DesktopMinimumTrackSize(monitor_dpi(target));
-    saved.width = std::max<double>(saved.width, minimum.x);
-    saved.height = std::max<double>(saved.height, minimum.y);
-  }
+  if (!GetMonitorInfo(MonitorFromRect(&previous, MONITOR_DEFAULTTONEAREST),
+                      &monitor)) return true;
   const auto fitted = FitToWorkArea(saved, RectBounds(monitor.rcWork));
   if (!fitted) return true;
   return SetWindowPos(window, nullptr,
@@ -259,13 +248,12 @@ class WindowGeometrySession {
   WindowGeometrySession(const WindowGeometrySession&) = delete;
   WindowGeometrySession& operator=(const WindowGeometrySession&) = delete;
 
-  bool Restore(HWND window, int64_t view, int64_t owner,
-               MonitorDpi monitor_dpi = nullptr) {
+  bool Restore(HWND window, int64_t view, int64_t owner) {
     DetachTracker();
     const bool maximized = geometry_.maximized();
     initial_show_.reset();
     initial_size_.reset();
-    if (!RestoreNormalBounds(window, geometry_, monitor_dpi)) return false;
+    if (!RestoreNormalBounds(window, geometry_)) return false;
     auto initial_size = std::make_unique<InitialWindowSize>(window);
     if (!initial_size->Prepare()) return false;
     auto initial_show = std::make_unique<InitialShowMaximizer>(window, owner);

@@ -89,9 +89,9 @@ void main() {
                           id: selectedId,
                           initialCid: selectedCid,
                           queue: queue,
-                          onOpenQueueVideo: (id, cid) => update(() {
+                          onOpenQueueVideo: (id) => update(() {
                             selectedId = id;
-                            selectedCid = cid;
+                            selectedCid = null;
                           }),
                           onPartChanged: (part) =>
                               update(() => selectedCid = part.cid),

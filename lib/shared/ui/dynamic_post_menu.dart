@@ -1,6 +1,3 @@
-import '../../core/presentation/television_scope.dart';
-import 'television_text_field.dart';
-
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -497,16 +494,9 @@ class _DynamicBlockDialog extends ConsumerWidget {
             child: const Text('取消'),
           ),
           FilledButton(
-            onPressed:
-                !current ||
-                    state.busy ||
-                    (state.blocked == null && state.message == null)
+            onPressed: !current || state.busy || state.blocked == null
                 ? null
                 : () async {
-                    if (state.blocked == null) {
-                      await ref.read(provider.notifier).refresh();
-                      return;
-                    }
                     if (state.blocked != true) {
                       await ref.read(provider.notifier).setBlocked(true);
                     }
@@ -514,7 +504,7 @@ class _DynamicBlockDialog extends ConsumerWidget {
                       Navigator.pop(context, true);
                     }
                   },
-            child: Text(state.blocked == null ? '刷新状态' : '确定'),
+            child: const Text('确定'),
           ),
         ],
       ),
@@ -589,23 +579,14 @@ class _DynamicReportDialogState extends ConsumerState<_DynamicReportDialog> {
                   ? null
                   : (v) => setState(() => _reason = v ?? 4),
             ),
-            if (TelevisionScope.active(context))
-              TelevisionTextField(
-                controller: _text,
-                label: '补充说明',
-                maxLength: 500,
-                multiline: true,
-                enabled: !state.busy && !locked,
-              )
-            else
-              TextField(
-                controller: _text,
-                enabled: !state.busy && !locked,
-                maxLength: 500,
-                minLines: 3,
-                maxLines: 6,
-                decoration: const InputDecoration(labelText: '补充说明'),
-              ),
+            TextField(
+              controller: _text,
+              enabled: !state.busy && !locked,
+              maxLength: 500,
+              minLines: 3,
+              maxLines: 6,
+              decoration: const InputDecoration(labelText: '补充说明'),
+            ),
             if (state.message case final message?) Text(message),
             if (locked) const Text('举报已提交或结果未确认，请勿重复举报。'),
           ],
@@ -727,21 +708,11 @@ Future<void> sharePostToMessage(
   );
   if (user == null || !context.mounted || !current()) return;
   final noun = post.commentTarget?.type.value == 12 ? '专栏' : '动态';
-  final needsConfirmation =
-      ref
-          .read(dynamicContentProvider)
-          .locked[post.id]
-          ?.contains('share:${user.id}') ==
-      true;
   final confirmed = await showAppDialog<bool>(
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('分享至消息'),
-      content: Text(
-        needsConfirmation
-            ? '上一次发送给 ${user.name} 的结果未确认。请先核对该会话，确认这条$noun未发送后再试。'
-            : '发送这条$noun给 ${user.name}？',
-      ),
+      content: Text('发送这条$noun给 ${user.name}？'),
       actions: [
         TextButton(
           onPressed: () => Navigator.pop(context, false),
@@ -749,26 +720,17 @@ Future<void> sharePostToMessage(
         ),
         FilledButton(
           onPressed: () => Navigator.pop(context, true),
-          child: Text(needsConfirmation ? '确认未发送并重试' : '确定'),
+          child: const Text('确定'),
         ),
       ],
     ),
   );
   if (confirmed != true || !context.mounted || !current()) return;
   final provider = dynamicManagementProvider(post.id);
-  final subscription = ref.listenManual(provider, (_, _) {});
-  try {
-    final success = await ref
-        .read(provider.notifier)
-        .shareMessage(
-          post,
-          UserId(user.id),
-          confirmedUnsent: needsConfirmation,
-        );
-    if (!context.mounted || !current()) return;
-    final message = success ? '已发送至消息' : ref.read(provider).message;
-    if (message != null) showAppNotice(context, message);
-  } finally {
-    subscription.close();
-  }
+  final success = await ref
+      .read(provider.notifier)
+      .shareMessage(post, UserId(user.id));
+  if (!context.mounted || !current()) return;
+  final message = success ? '已发送至消息' : ref.read(provider).message;
+  if (message != null) showAppNotice(context, message);
 }

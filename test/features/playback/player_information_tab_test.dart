@@ -5,12 +5,9 @@ import 'dart:async';
 import 'package:bili_player/bili_player.dart';
 import 'package:bilisail/features/playback/application/playback_information_controller.dart';
 import 'package:bilisail/features/playback/application/playback_session.dart';
-import 'package:bilisail/features/playback/domain/content_playback.dart';
 import 'package:bilisail/features/playback/domain/playback_repository.dart';
-import 'package:bilisail/features/playback/domain/sponsor_repository.dart';
 import 'package:bilisail/features/playback/presentation/player_settings_dialog.dart';
 import 'package:bilisail/features/settings/application/settings_controller.dart';
-import 'package:bilisail/features/settings/domain/app_settings.dart';
 import 'package:bilisail/shared/ui/app_notice.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
@@ -100,32 +97,6 @@ Future<void> _show(
 }
 
 void main() {
-  testWidgets('super resolution chips update the current video only', (
-    tester,
-  ) async {
-    final engine = _Engine();
-    final session = _session(engine);
-    addTearDown(session.close);
-    await _show(tester, session: session, tab: 0);
-    expect(find.text('当前视频超分辨率'), findsOneWidget);
-    for (final entry in {
-      '效率': SuperResolution.efficiency,
-      '画质': SuperResolution.quality,
-      '关闭': SuperResolution.off,
-    }.entries) {
-      final chip = find.widgetWithText(ChoiceChip, entry.key);
-      await tester.ensureVisible(chip);
-      await tester.pumpAndSettle();
-      await tester.tap(chip);
-      await tester.pumpAndSettle();
-      expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
-      expect(session.videoEnhancements.superResolution, entry.value);
-      expect(session.videoEnhancements.interpolation, isFalse);
-    }
-    expect(engine.currentSnapshot.generation, 1);
-    expect(engine.samples, 0);
-  });
-
   testWidgets(
     'copies native fields, nominal bitrate fallback and unavailable metrics',
     (tester) async {
@@ -148,16 +119,8 @@ void main() {
           audioCodec: 'aac',
           hardwareDecoder: 'd3d11va',
           sourceFps: 24,
-          appliedEnhancements: (
-            superResolution: SuperResolution.efficiency,
-            interpolation: false,
-          ),
           videoNominalBitrate: 2000000,
           audioNominalBitrate: 128000,
-          audioOutput: 'opensles',
-          requestedAudioDriver: AndroidAudioDriver.auto,
-          requestedOpenSlMode: OpenSlPerformanceMode.latency,
-          actualOpenSlMode: OpenSlPerformanceMode.none,
           cacheSeconds: 2.5,
           diagnostics: PlayerDiagnostics(
             generation: 1,
@@ -174,8 +137,6 @@ void main() {
           ),
         );
       final session = _session(engine);
-      session.configureSettings(AppSettings(frameInterpolation: true));
-      session.setCurrentSuperResolution(SuperResolution.efficiency);
       session.media = PlaybackMedia(
         video: PlaybackTrack(
           urls: [Uri.parse('https://example.com/video')],
@@ -198,16 +159,11 @@ void main() {
       await tester.pump();
       expect(copied, contains('播放后端：media_kit / mpv'));
       expect(copied, contains('源帧率：24.00 fps'));
-      expect(copied, contains('超分辨率：Anime4K 效率'));
-      expect(copied, contains('插帧：显示同步未启用'));
       expect(copied, contains('解码尺寸：320 × 180'));
       expect(copied, contains('采样率：48000 Hz'));
       expect(copied, contains('声道数：2'));
       expect(copied, contains('视频码率（标称）：2.00 Mbps'));
       expect(copied, contains('音频码率（标称）：128.00 kbps'));
-      expect(copied, contains('请求音频输出：Auto'));
-      expect(copied, contains('OpenSL ES 请求模式：LATENCY'));
-      expect(copied, contains('OpenSL ES 实际模式：NONE'));
       expect(copied, contains('原生缓存时长：2.50 s'));
       expect(copied, contains('音画差（A−V）：—'));
       expect(copied, contains('输出丢帧（累计）：—'));
@@ -241,7 +197,6 @@ void main() {
       expect(first, startsWith('实时播放信息\n'));
       expect(first, contains('播放状态\n播放后端：media_kit / libmpv'));
       expect(first, contains('播放位置：00:00:10'));
-      expect(first, contains('跳过片段\n空降助手：未查询'));
       expect(first, contains('视频与输出\n视频编码：avc1'));
       expect(first, contains('实际硬解：d3d11va'));
       expect(first, contains('视频码率（实时）：12.00 Mbps'));
@@ -251,7 +206,7 @@ void main() {
       expect(first, contains('解码丢帧（累计）：—'));
       expect(
         first.split('\n').where((line) => line.contains('：')),
-        hasLength(47),
+        hasLength(46),
       );
       expect(first, endsWith('丢帧计数随媒体源重建而重置。'));
       expect(find.text('播放信息已复制'), findsOneWidget);
@@ -276,92 +231,6 @@ void main() {
       expect(copies.last, contains('输出丢帧（累计）：${engine.samples}'));
       expect(first, contains('播放位置：00:00:10'));
       expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-
-  testWidgets(
-    'skip ranges and the current prompt share the displayed sample and clipboard',
-    (tester) async {
-      String? copied;
-      final messenger = tester.binding.defaultBinaryMessenger;
-      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
-        if (call.method == 'Clipboard.setData') {
-          if (call.arguments case {'text': final String text}) copied = text;
-        }
-        return null;
-      });
-      addTearDown(
-        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
-      );
-      final engine = _Engine();
-      final session = _session(engine);
-      addTearDown(session.close);
-      const intro = SponsorSegment(
-        id: 'official-op',
-        category: 'intro',
-        start: Duration.zero,
-        end: Duration(seconds: 15),
-        videoDuration: Duration(minutes: 2),
-        isOfficial: true,
-      );
-      const outro = SponsorSegment(
-        id: 'official-ed',
-        category: 'outro',
-        start: Duration(seconds: 100),
-        end: Duration(seconds: 118),
-        videoDuration: Duration(minutes: 2),
-        isOfficial: true,
-      );
-      session.contentTarget = const PgcPlaybackTarget('7');
-      session.media = PlaybackMedia(
-        video: cardPreviewMedia().video,
-        audio: null,
-        quality: 16,
-        qualities: const [16],
-        duration: const Duration(minutes: 2),
-        headers: const {},
-        pgcSkipSegments: const [intro, outro],
-      );
-      session.sponsorSegments = const [
-        intro,
-        outro,
-        SponsorSegment(
-          id: 'private-id',
-          category: 'sponsor',
-          start: Duration(milliseconds: 30250),
-          end: Duration(seconds: 45),
-          videoDuration: Duration.zero,
-        ),
-      ];
-      await _show(tester, session: session);
-      final list = find.byKey(
-        const PageStorageKey('player-information-scroll'),
-      );
-      await tester.scrollUntilVisible(
-        find.text('空降助手 · 赞助广告'),
-        180,
-        scrollable: find
-            .descendant(of: list, matching: find.byType(Scrollable))
-            .first,
-      );
-      expect(find.text('00:00:00 – 00:00:15 · 当前'), findsOneWidget);
-      engine.advance(const Duration(seconds: 42));
-      await tester.pump(const Duration(seconds: 1));
-      expect(find.text('00:00:30.250 – 00:00:45 · 当前'), findsOneWidget);
-      await tester.tap(find.text('复制全部信息'));
-      await tester.pump();
-      expect(copied, contains('官方片头：00:00:00 – 00:00:15\n'));
-      expect(copied, contains('官方片尾：00:01:40 – 00:01:58'));
-      expect(copied, contains('空降助手 · 赞助广告：00:00:30.250 – 00:00:45 · 当前'));
-      expect(copied, isNot(contains('private-id')));
-      session.configureSettings(
-        AppSettings(sponsorBlockMode: SponsorBlockMode.disabled),
-      );
-      await tester.pump();
-      expect(find.text('00:00:00 – 00:00:15 · 未启用'), findsOneWidget);
-      expect(find.text('已关闭'), findsOneWidget);
-      expect(find.text('空降助手 · 赞助广告'), findsNothing);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -542,7 +411,6 @@ void main() {
     await tester.pump();
     expect(engine.samples, 0);
     expect(controller.value?.hasSource, false);
-    expect(controller.value?.skipInfo, isNull);
     expect(controller.value?.native, isNull);
     controller.dispose();
   });

@@ -148,14 +148,6 @@ void main() {
           await tester.testTextInput.receiveAction(TextInputAction.done);
           await tester.pumpAndSettle();
           expect(transport.posts, hasLength(1));
-          transport.status = 200;
-          await tester.tap(find.text('已核对'));
-          await tester.pumpAndSettle();
-          expect(transport.posts, hasLength(1));
-          await tester.tap(find.text('发送'));
-          await tester.pumpAndSettle();
-          expect(transport.posts, hasLength(2));
-          expect(session.sent.single.text, 'keep blue draft');
         }
       },
     );
@@ -214,11 +206,9 @@ final class _SendTransport implements ApiTransport, ApiFormTransport {
     required Duration timeout,
     ApiCancellation? cancellation,
   }) async => _response(switch (uri.path) {
-    '/x/web-interface/archive/relation' => {
-      'like': false,
-      'coin': 0,
-      'favorite': false,
-    },
+    '/x/web-interface/archive/has/like' => 0,
+    '/x/web-interface/archive/coins' => {'multiply': 0},
+    '/x/v2/fav/video/favoured' => {'favoured': false},
     _ => throw StateError('Unexpected read'),
   });
 

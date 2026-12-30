@@ -39,11 +39,11 @@ void main() {
         _decrypt(Uri.decodeComponent(form['dt']!)),
         matches(r'^[0-9a-z]{16}$'),
       );
-      _expectPhoneLoginForm(form);
-      expect(form['device_name'], 'android');
-      expect(form['device_platform'], 'Android15android');
+      expect(form['mobi_app'], 'android_hd');
+      expect(form['build'], '2001100');
       expect(form['permission'], 'ALL');
       expect(form['from_url'], 'bilibili%3A%2F%2Fpegasus%2Fpromo');
+      expect(form['sign'], matches(r'^[a-f0-9]{32}$'));
       expect(form.values.join(), isNot(contains('fixture-password')));
     },
   );
@@ -99,10 +99,6 @@ void main() {
         buvid: device,
       );
       expect(result, isA<ApiAppLoginSuccess>());
-      for (final form in transport.forms) {
-        _expectPhoneLoginForm(form);
-      }
-      expect(transport.forms.last['device_name'], 'android');
       expect(transport.forms.last['captcha_key'], 'fixture-sms');
       expect(transport.paths.last, '/x/passport-login/login/sms');
     },
@@ -167,11 +163,6 @@ void main() {
       expect(result, isA<ApiAppLoginSuccess>());
       expect(transport.forms.last['code'], 'fixture-oauth');
       expect(transport.forms.last['grant_type'], 'authorization_code');
-      expect(transport.forms.last['build'], '9210300');
-      expect(transport.forms.last['mobi_app'], 'android');
-      expect(transport.forms.last['platform'], 'android');
-      expect(transport.forms.last['buvid'], device);
-      expect(transport.forms.last['local_id'], device);
       expect(transport.paths.last, '/x/passport-login/oauth2/access_token');
     },
   );
@@ -462,18 +453,6 @@ String _decrypt(String value) => utf8.decode(
       .process(base64Decode(value)),
 );
 
-void _expectPhoneLoginForm(Map<String, String> form) {
-  expect(form['build'], '9210300');
-  expect(form['mobi_app'], 'android');
-  expect(form['platform'], 'android');
-  expect(
-    form['statistics'],
-    '{"appId":1,"platform":3,"version":"9.21.0","abtest":""}',
-  );
-  expect(form['buvid'], device);
-  expect(form['local_id'], device);
-}
-
 class _Transport implements ApiTransport, ApiFormTransport {
   final paths = <String>[], forms = <Map<String, String>>[];
   bool smsCaptcha = false,
@@ -516,16 +495,6 @@ class _Transport implements ApiTransport, ApiFormTransport {
     _headers(uri, headers);
     paths.add(uri.path);
     forms.add(Map.of(fields));
-    if (uri.path != '/x/safecenter/captcha/pre') {
-      final signedAt = DateTime.fromMillisecondsSinceEpoch(
-        int.parse(fields['ts']!) * 1000,
-      );
-      expect(
-        fields['sign'],
-        ApiAppProfile.phone.sign(fields, signedAt)['sign'],
-      );
-      expect(fields['appkey'], '1d8b6e7d45233436');
-    }
     if (failSend) throw const ApiFailure(ApiFailureCategory.network, 'fixture');
     if ((uri.path.endsWith('/oauth2/login') ||
             uri.path.endsWith('/login/sms')) &&
@@ -597,12 +566,7 @@ class _Transport implements ApiTransport, ApiFormTransport {
       expect(headers, isNot(contains('buvid')));
       expect(headers, isNot(contains('app-key')));
     } else {
-      expect(headers['app-key'], 'android64');
-      expect(headers['User-Agent'], contains('BiliDroid/9.21.0'));
-      expect(
-        headers['User-Agent'],
-        contains('model/android mobi_app/android build/9210300'),
-      );
+      expect(headers['app-key'], 'android_hd');
       expect(headers['buvid'], device);
     }
   }

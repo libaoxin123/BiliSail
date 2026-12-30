@@ -1,7 +1,6 @@
 import 'package:bili_api/bili_api.dart';
 
 import '../../../core/network/api_requests.dart';
-import '../../../core/network/app_client_profile.dart';
 import '../../../domain/app_failure.dart';
 import '../../../domain/request_cancellation.dart';
 import '../../auth/domain/app_session_credentials.dart';
@@ -20,7 +19,7 @@ final class ApiCastMediaRepository implements CastMediaRepository {
   @override
   Future<CastMedia> resolve(
     CastMediaRequest request, {
-    bool includeReceiverDanmaku = false,
+    bool receiverResolves = false,
     required RequestCancellation cancellation,
   }) => requests.run((context) async {
     if (request.roomId case final roomId?) {
@@ -28,6 +27,13 @@ final class ApiCastMediaRepository implements CastMediaRepository {
           .getPlayInfo(roomId, qn: request.quality, context: context);
       if (info.liveStatus != 1) {
         throw const AppFailure(AppFailureKind.playback, '主播当前未开播');
+      }
+      if (receiverResolves) {
+        return CastMedia(
+          request: request,
+          roomId: info.roomId,
+          receiverResolves: true,
+        );
       }
       // A renderer cannot inherit the native player's HTTP headers or decode
       // preferences. Prefer an AVC MPEG-TS HLS stream for ordinary televisions.
@@ -42,21 +48,10 @@ final class ApiCastMediaRepository implements CastMediaRepository {
       if (streams.isEmpty) {
         throw const AppFailure(AppFailureKind.playback, '未取得可投屏的 H.264 直播流');
       }
-      final stream = streams.first;
       return CastMedia(
         request: request,
         roomId: info.roomId,
-        uri: stream.urls.first,
-        receiverDanmaku: includeReceiverDanmaku,
-        quality: stream.quality > 0 ? stream.quality : null,
-        qualities: List.unmodifiable([
-          for (final quality in stream.qualities)
-            if (quality > 0)
-              CastQuality(
-                quality: quality,
-                label: info.qualityLabels[quality] ?? '$quality',
-              ),
-        ]),
+        uri: streams.first.urls.first,
       );
     }
     var objectId = request.episodeId ?? request.aid;
@@ -69,9 +64,9 @@ final class ApiCastMediaRepository implements CastMediaRepository {
     if (objectId == null) {
       throw const AppFailure(AppFailureKind.playback, '当前内容暂不支持投屏');
     }
-    var aid = request.episodeId == null ? objectId : request.aid;
-    if (includeReceiverDanmaku && aid == null && request.bvid != null) {
-      aid = (await api.getVideoDetail(request.bvid!, context: context)).aid;
+    final aid = request.episodeId == null ? objectId : request.aid;
+    if (receiverResolves) {
+      return CastMedia(request: request, aid: aid, receiverResolves: true);
     }
     final cid = request.cid;
     if (cid == null) {
@@ -85,30 +80,15 @@ final class ApiCastMediaRepository implements CastMediaRepository {
         ? credential.accessToken
         : null;
     try {
-      final playInfo = await CastClient(api).playInfo(
+      final uri = await CastClient(api).playUrl(
         objectId: objectId,
         cid: cid,
         episode: request.episodeId != null,
         quality: request.quality,
-        profile: token == null
-            ? ApiAppProfile.phone
-            : (credential?.clientKind).apiProfile,
         accessToken: token,
-        cloudTv: includeReceiverDanmaku,
         context: context,
       );
-      return CastMedia(
-        request: request,
-        aid: aid,
-        uri: playInfo.uri,
-        receiverDanmaku: includeReceiverDanmaku,
-        quality: playInfo.quality,
-        qualities: List.unmodifiable([
-          for (final entry in playInfo.qualities.entries)
-            CastQuality(quality: entry.key, label: entry.value),
-        ]),
-        duration: playInfo.duration,
-      );
+      return CastMedia(request: request, aid: aid, uri: uri);
     } on ApiFailure catch (error) {
       if (error.category == ApiFailureCategory.unavailable) {
         throw const AppFailure(

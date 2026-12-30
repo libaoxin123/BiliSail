@@ -4,7 +4,7 @@ import '../../../domain/app_failure.dart';
 import '../../../domain/request_cancellation.dart';
 import '../domain/playback_history_repository.dart';
 
-/// One write in flight, up to eight pending parts or mobile playback visits.
+/// One write in flight, latest unsent observation per part, at most eight parts.
 /// A failed write is consumed, never replayed. Later observations are new writes.
 final class PlaybackHistoryReporter {
   PlaybackHistoryReporter({
@@ -19,14 +19,13 @@ final class PlaybackHistoryReporter {
   final int Function() sessionEpoch;
   final Duration Function() now;
   final void Function(int generation, AppFailure? failure) onResult;
-  final _pending = <(String, String?), _Report>{};
+  final _pending = <String, _Report>{};
   Future<void>? _draining;
   RequestCancellation? _cancellation;
   _Report? _last;
   Duration _lastQueuedAt = Duration.zero;
   Duration _cooldownUntil = Duration.zero;
-  int? _blockedWebEpoch;
-  (int, int?)? _blockedAppIdentity;
+  int? _blockedEpoch;
   bool _closed = false;
 
   void submit(
@@ -40,36 +39,23 @@ final class PlaybackHistoryReporter {
     if (_last != null && (_last?.scope != scope || _last?.epoch != epoch)) {
       clear();
     }
-    final (useApp, appRevision) = record.reportingRoute(epoch);
     if (!scope.startsWith('user:') ||
-        (useApp
-            ? _blockedAppIdentity == (epoch, appRevision)
-            : _blockedWebEpoch == epoch) ||
+        _blockedEpoch == epoch ||
         now() < _cooldownUntil) {
       return;
     }
     final last = _last;
-    final sameTarget =
-        last?.record.target.key == record.target.key &&
-        last?.record.mobile?.session == record.mobile?.session;
-    final samePausedTime =
-        last?.record.mobile?.paused.inSeconds ==
-        record.mobile?.paused.inSeconds;
-    final samePlayedTime =
-        last?.record.mobile?.played.inSeconds ==
-        record.mobile?.played.inSeconds;
+    final sameTarget = last?.record.target.key == record.target.key;
     if (sameTarget &&
         (last?.record.position.inSeconds == record.position.inSeconds &&
-                last?.record.completed == record.completed &&
-                samePausedTime &&
-                samePlayedTime ||
+                last?.record.completed == record.completed ||
             !force && now() - _lastQueuedAt < const Duration(seconds: 15))) {
       return;
     }
     final report = _Report(record, scope, epoch, generation);
     _last = report;
     _lastQueuedAt = now();
-    _pending[(record.target.key, record.mobile?.session)] = report;
+    _pending[record.target.key] = report;
     if (_pending.length > 8) _pending.remove(_pending.keys.first);
     _start();
   }
@@ -117,16 +103,8 @@ final class PlaybackHistoryReporter {
       if (failure?.kind == AppFailureKind.authentication ||
           failure?.kind == AppFailureKind.permission ||
           failure?.kind == AppFailureKind.protocol) {
-        final route = report.record.reportingRoute(report.epoch);
-        final (useApp, revision) = route;
-        if (useApp) {
-          _blockedAppIdentity = (report.epoch, revision);
-        } else {
-          _blockedWebEpoch = report.epoch;
-        }
-        _pending.removeWhere(
-          (_, pending) => pending.record.reportingRoute(pending.epoch) == route,
-        );
+        _blockedEpoch = report.epoch;
+        _pending.clear();
       } else if (failure?.kind == AppFailureKind.rateLimited) {
         _cooldownUntil = now() + const Duration(minutes: 1);
         _pending.clear();
@@ -139,8 +117,7 @@ final class PlaybackHistoryReporter {
     _cancellation?.cancel();
     _pending.clear();
     _last = null;
-    _blockedWebEpoch = null;
-    _blockedAppIdentity = null;
+    _blockedEpoch = null;
     _cooldownUntil = Duration.zero;
   }
 

@@ -31,7 +31,6 @@ import 'package:bilisail/features/video/domain/watch_later_queue.dart';
 import 'package:bilisail/features/video/presentation/video_screen.dart';
 import 'package:bilisail/features/video/presentation/watch_later_queue_panel.dart';
 import 'package:bilisail/shared/ui/app_notice.dart';
-import 'package:bilisail/shared/ui/featured_paging_scope.dart';
 import 'package:bilisail/shared/ui/playback_page_commands.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/foundation.dart';
@@ -101,405 +100,6 @@ final _season = PgcSeason(
 );
 
 void main() {
-  const part = VideoContinuationSource.part;
-  const queue = VideoContinuationSource.queue;
-  const collection = VideoContinuationSource.collection;
-  const related = VideoContinuationSource.related;
-  const c = VideoId('BV1234567892');
-  for (final (name, sources, inQueue, leave, expected, expectedCid) in [
-    ('parts and queue', [part, queue], true, false, _a, '102'),
-    ('queue first', [queue, part], true, false, c, '104'),
-    (
-      'locked queue skips collection',
-      [collection, queue],
-      true,
-      false,
-      c,
-      '104',
-    ),
-    (
-      'locked queue, no queue advance',
-      [related, collection],
-      true,
-      false,
-      _a,
-      '101',
-    ),
-    ('leave for collection', [collection, queue, part], true, true, _b, '103'),
-    ('leave for related', [related, queue], true, true, c, '104'),
-    ('only parts without a queue', [part, queue], false, false, _a, '102'),
-    ('all disabled', <VideoContinuationSource>[], false, false, _a, '101'),
-    ('collection before parts', [collection, part], false, false, _b, '103'),
-    ('recommendation before parts', [related, part], false, false, c, '104'),
-    ('empty recommendation', [related, part], false, false, _a, '102'),
-  ]) {
-    testWidgets('continuous video sources: $name', (tester) async {
-      final engine = _Engine();
-      final session = _session(engine);
-      addTearDown(session.close);
-      final a = _video(_a, _parts);
-      final b = _video(_b, [_third]);
-      final other = _video(c, const [
-        VideoPart(
-          cid: '104',
-          page: 1,
-          title: 'C',
-          duration: Duration(seconds: 20),
-        ),
-      ]);
-      final original = WatchLaterQueue(
-        id: 'priority',
-        scope: 'guest',
-        sessionEpoch: 0,
-        favoriteTitle: '收藏夹',
-        items: [
-          WatchLaterQueueItem(video: a.summary),
-          WatchLaterQueueItem(video: other.summary),
-        ],
-      );
-      var playlist = inQueue ? original : null;
-      var id = _a;
-      String? cid;
-      var changes = 0;
-      final settings = AppSettings(
-        playbackMode: PlaybackMode.continuous,
-        videoContinuation: VideoContinuation(
-          order: sources,
-          enabled: sources.toSet(),
-          allowLeavingQueue: leave,
-        ),
-        danmakuEnabled: false,
-      );
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            playbackSessionProvider.overrideWithValue(session),
-            authControllerProvider.overrideWith(_Auth.new),
-            for (final video in [a, b, other]) ...[
-              videoDetailProvider(video.summary.id).overrideWith((_) => video),
-              videoTagsProvider(video.summary.id).overrideWith((_) => const []),
-              relatedVideosProvider(video.summary.id).overrideWith(
-                (_) => [
-                  a.summary,
-                  if (name != 'empty recommendation') other.summary,
-                ],
-              ),
-            ],
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: StatefulBuilder(
-                builder: (_, update) {
-                  void open(
-                    VideoId next,
-                    String? nextCid, {
-                    bool exit = false,
-                  }) => update(() {
-                    changes++;
-                    id = next;
-                    cid = nextCid;
-                    if (exit) playlist = null;
-                  });
-                  return VideoScreen(
-                    id: id,
-                    initialCid: cid,
-                    queue: playlist,
-                    onOpenQueueVideo: (next, cid) => open(next, cid),
-                    onAdvanceVideo: (next, cid) => open(next, cid, exit: true),
-                    onPartChanged: (part) => open(id, part.cid),
-                    playerBuilder: (_, detail, part) => PlaybackPanel(
-                      detail: detail,
-                      part: part,
-                      settings: settings,
-                      window: _Window(),
-                      onToggleComments: () {},
-                    ),
-                  );
-                },
-              ),
-            ),
-          ),
-        ),
-      );
-      await _frames(tester);
-      final owner = tester.state(find.byType(PlaybackPanel));
-      engine.end();
-      engine.end();
-      await _frames(tester);
-      expect(session.detail?.summary.id, expected);
-      expect(session.part?.cid, expectedCid);
-      expect(playlist != null, inQueue && !leave);
-      expect(tester.state(find.byType(PlaybackPanel)), same(owner));
-      if (expectedCid == '101') {
-        expect(changes, 0);
-        expect(session.snapshots.value.phase, PlaybackPhase.ended);
-        tester
-            .widget<PlaybackPageCommands>(find.byType(PlaybackPageCommands))
-            .nextPart();
-        await _frames(tester);
-        expect(session.part?.cid, '102');
-      } else {
-        expect(changes, 1);
-        expect(engine.options?.startPosition, Duration.zero);
-        expect(session.snapshots.value.phase, PlaybackPhase.playing);
-      }
-      if (sources.firstOrNull == part) {
-        engine.end();
-        await _frames(tester);
-        expect(session.detail?.summary.id, inQueue ? c : _a);
-        if (!inQueue) {
-          expect(session.snapshots.value.phase, PlaybackPhase.ended);
-          tester
-              .widget<PlaybackPageCommands>(find.byType(PlaybackPageCommands))
-              .nextPart();
-          await _frames(tester);
-          expect(session.detail?.summary.id, _b);
-        }
-      }
-      await tester.pumpWidget(const SizedBox.shrink());
-      await _frames(tester);
-    });
-  }
-
-  for (final source in ['queue', 'collection', 'parts', 'single']) {
-    testWidgets(
-      'episode picker uses the active $source and selects the exact CID',
-      (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(source == 'parts' ? 320 : 1400, 800);
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final engine = _Engine(), window = _Window();
-        final session = _session(engine);
-        addTearDown(session.close);
-        final a = VideoDetail(
-          summary: _video(_a, _parts).summary,
-          description: '',
-          parts: source == 'single' ? [_parts.first] : _parts,
-          collection: source == 'collection' || source == 'queue'
-              ? _collection
-              : null,
-        );
-        final b = _video(_b, [
-          _third,
-          const VideoPart(
-            cid: '104',
-            page: 2,
-            title: 'B 的第二段',
-            duration: Duration(seconds: 20),
-          ),
-        ]);
-        final queue = source == 'queue'
-            ? WatchLaterQueue(
-                id: 'picker',
-                scope: 'guest',
-                sessionEpoch: 0,
-                items: [
-                  WatchLaterQueueItem(video: a.summary),
-                  WatchLaterQueueItem(video: b.summary),
-                ],
-              )
-            : null;
-        var id = _a;
-        String? cid;
-        var readsB = 0;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              playbackSessionProvider.overrideWithValue(session),
-              authControllerProvider.overrideWith(_Auth.new),
-              videoDetailProvider(_a).overrideWith((_) => a),
-              videoDetailProvider(_b).overrideWith((_) {
-                readsB++;
-                return b;
-              }),
-              for (final video in [_a, _b]) ...[
-                relatedVideosProvider(video).overrideWith((_) => const []),
-                videoTagsProvider(video).overrideWith((_) => const []),
-              ],
-            ],
-            child: MaterialApp(
-              home: Scaffold(
-                body: StatefulBuilder(
-                  builder: (_, update) {
-                    void open(VideoId next, String? target) => update(() {
-                      id = next;
-                      cid = target;
-                    });
-                    return VideoScreen(
-                      id: id,
-                      initialCid: cid,
-                      queue: queue,
-                      onOpenQueueVideo: open,
-                      onAdvanceVideo: open,
-                      onPartChanged: (part) => update(() => cid = part.cid),
-                      playerBuilder: (_, detail, part) => PlaybackPanel(
-                        detail: detail,
-                        part: part,
-                        settings: AppSettings(
-                          autoPlay: false,
-                          danmakuEnabled: false,
-                          playerControlsMode: PlayerControlsMode.dynamic,
-                        ),
-                        window: window,
-                        onToggleComments: () {},
-                      ),
-                    );
-                  },
-                ),
-              ),
-            ),
-          ),
-        );
-
-        await _frames(tester);
-        final button = findMaterialTooltip('选集');
-        if (source == 'parts') {
-          expect(button, findsNothing);
-          await tester.tap(findMaterialTooltip('全屏（F）'));
-          await _frames(tester);
-        }
-        if (source == 'single') {
-          expect(button, findsNothing);
-        } else {
-          final surface = find.byKey(
-            const ValueKey('player-surface-tap-target'),
-          );
-          final bounds = tester.getRect(surface);
-          await tester.tap(button);
-          await _frames(tester);
-          final panel = find.byKey(const ValueKey('player-episode-picker'));
-          expect(tester.getRect(panel).right, closeTo(bounds.right, 1));
-          expect(tester.getRect(panel).top, closeTo(bounds.top, 1));
-          expect(tester.getRect(panel).left, greaterThan(bounds.left));
-          expect(
-            find.descendant(of: panel, matching: find.byType(Image)),
-            findsNothing,
-          );
-          Finder inside(Finder finder) =>
-              find.descendant(of: panel, matching: finder);
-          expect(engine.opens, 1);
-          if (source == 'queue') {
-            expect(inside(find.text('视频 B')), findsOneWidget);
-            expect(inside(find.text('B')), findsNothing);
-            expect(readsB, 0);
-            await tester.tap(inside(findMaterialTooltip('展开分 P')));
-            await _frames(tester);
-            expect(readsB, 1);
-            expect(engine.opens, 1);
-            await tester.tap(inside(find.text('B 的第二段')));
-            await _frames(tester);
-            expect(id, _b);
-            expect(cid, '104');
-            expect(session.part?.cid, '104');
-            final sidebar = find.byKey(
-              const ValueKey('watch-later-queue-list'),
-            );
-            expect(
-              find.descendant(of: sidebar, matching: find.text('2P')),
-              findsWidgets,
-            );
-            await tester.tap(
-              find.descendant(of: sidebar, matching: find.text('B1')),
-            );
-            await _frames(tester);
-            expect(id, _b);
-            expect(session.part?.cid, '103');
-          } else if (source == 'collection') {
-            expect(inside(find.text('A')), findsOneWidget);
-            await tester.tap(inside(find.text('B')));
-            await _frames(tester);
-            expect(session.detail?.summary.id, _b);
-            expect(session.part?.cid, '103');
-          } else {
-            await tester.tap(inside(find.text('P2')));
-            await _frames(tester);
-            expect(session.part?.cid, '102');
-            expect(window.fullscreen, isTrue);
-          }
-          expect(panel, findsNothing);
-        }
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-        await _frames(tester);
-      },
-    );
-  }
-
-  for (final course in [false, true]) {
-    testWidgets(
-      'episode picker switches PGC sections and lessons (course=$course)',
-      (tester) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = const Size(1400, 800);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        addTearDown(tester.view.resetPhysicalSize);
-        final engine = _Engine();
-        final session = _session(engine);
-        addTearDown(session.close);
-        String? changed;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              playbackSessionProvider.overrideWithValue(session),
-              authControllerProvider.overrideWith(_Auth.new),
-              (course ? courseRepositoryProvider : pgcRepositoryProvider)
-                  .overrideWithValue(_PgcRepo()),
-            ],
-            child: MaterialApp(
-              home: Scaffold(
-                body: PgcScreen(
-                  course: course,
-                  seasonId: '1',
-                  onEpisodeChanged: (episode) => changed = episode.episodeId,
-                  playerBuilder: (_, season, episode) => PlaybackPanel(
-                    target: course
-                        ? CoursePlaybackTarget(
-                            episode.episodeId,
-                            episode.cid!,
-                            seasonId: season.seasonId,
-                          )
-                        : PgcPlaybackTarget(
-                            episode.episodeId,
-                            cid: episode.cid,
-                          ),
-                    settings: AppSettings(
-                      autoPlay: false,
-                      playerControlsMode: PlayerControlsMode.dynamic,
-                    ),
-                    window: _Window(),
-                    onToggleComments: () {},
-                  ),
-                ),
-              ),
-            ),
-          ),
-        );
-        await _frames(tester);
-        await tester.tap(findMaterialTooltip('选集'));
-        await _frames(tester);
-        final panel = find.byKey(const ValueKey('player-episode-picker'));
-        expect(
-          find.descendant(of: panel, matching: find.text('SP')),
-          findsNWidgets(2),
-        );
-        await tester.tap(
-          find.descendant(of: panel, matching: find.text('SP')).last,
-        );
-        await _frames(tester);
-        expect(changed, '3');
-        expect(
-          session.contentTarget?.key,
-          course ? 'course:3:103' : 'episode:3:103',
-        );
-        expect(panel, findsNothing);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox());
-        await _frames(tester);
-      },
-    );
-  }
-
   for (final (fullscreen, listening) in [
     (false, false),
     (true, false),
@@ -702,7 +302,7 @@ void main() {
                           queue = null;
                           cid = part.cid;
                         }),
-                        onOpenQueueVideo: (id, _) => opened.add(id),
+                        onOpenQueueVideo: opened.add,
                         onAdvanceVideo: (id, _) => opened.add(id),
                         onPartChanged: (part) => update(() => cid = part.cid),
                         playerBuilder: (_, detail, part) => PlaybackPanel(
@@ -767,7 +367,7 @@ void main() {
               find.byType(PlaybackPageCommands),
             );
             expect(standaloneCommands.hasNext, isFalse);
-            expect(standaloneCommands.onCompleted, isNotNull);
+            expect(standaloneCommands.onRelatedCompleted, isNotNull);
             // Fullscreen can retain the original callbacks across a rebuild.
             commands.nextPart();
             await _frames(tester);
@@ -1106,7 +706,7 @@ void main() {
                       id = next;
                       cid = nextCid;
                     }),
-                    onOpenQueueVideo: (next, _) => update(() {
+                    onOpenQueueVideo: (next) => update(() {
                       id = next;
                       cid = null;
                     }),
@@ -1151,154 +751,6 @@ void main() {
         await _frames(tester);
       });
     }
-  }
-
-  for (final (mode, shuffle) in [
-    for (final mode in [PlaybackMode.continuous, PlaybackMode.listLoop])
-      for (final shuffle in [false, true]) (mode, shuffle),
-  ]) {
-    testWidgets('queue order keeps source, $mode shuffle=$shuffle', (
-      tester,
-    ) async {
-      tester.view.devicePixelRatio = 1;
-      tester.view.physicalSize = const Size(1400, 900);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      addTearDown(tester.view.resetPhysicalSize);
-      final engine = _Engine();
-      final session = _session(engine);
-      addTearDown(session.close);
-      final a = _video(_a, _parts), b = _video(_b, [_third]);
-      final paged = mode == PlaybackMode.listLoop;
-      final registry = WatchLaterQueueRegistry();
-      final repository = _ProfileQueueRepo()..failure = false;
-      final queue = paged
-          ? registry.capture(
-              scope: 'guest',
-              sessionEpoch: 0,
-              items: [WatchLaterQueueItem(video: b.summary)],
-              profileSource: const ProfileVideoQueueSource(
-                userId: UserId('7'),
-                name: 'UP',
-                order: 'click',
-              ),
-              nextPage: 3,
-            )!
-          : WatchLaterQueue(
-              id: 'reverse-queue',
-              scope: 'guest',
-              sessionEpoch: 0,
-              items: [
-                WatchLaterQueueItem(video: a.summary),
-                WatchLaterQueueItem(video: b.summary),
-              ],
-            );
-      final settings = AppSettings(playbackMode: mode, danmakuEnabled: false);
-      final window = _Window();
-      var current = _b;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            playbackSessionProvider.overrideWithValue(session),
-            authControllerProvider.overrideWith(_Auth.new),
-            watchLaterQueueRegistryProvider.overrideWithValue(registry),
-            profileRepositoryProvider.overrideWithValue(repository),
-            for (final video in [a, b]) ...[
-              videoDetailProvider(video.summary.id).overrideWith((_) => video),
-              relatedVideosProvider(video.summary.id).overrideWith((_) => []),
-              videoTagsProvider(video.summary.id).overrideWith((_) => []),
-            ],
-          ],
-          child: MaterialApp(
-            home: Scaffold(
-              body: StatefulBuilder(
-                builder: (_, update) => VideoScreen(
-                  id: current,
-                  queue: queue,
-                  onCloseQueue: (_) {},
-                  onOpenQueueVideo: (id, _) => update(() => current = id),
-                  playerBuilder: (_, detail, part) => PlaybackPanel(
-                    detail: detail,
-                    part: part,
-                    settings: settings,
-                    window: window,
-                    onToggleComments: () {},
-                  ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await _frames(tester);
-      final panel = find.byType(WatchLaterQueuePanel);
-      Finder row(VideoId id) =>
-          find.descendant(of: panel, matching: find.byKey(ValueKey(id.value)));
-      final reverse = findMaterialTooltip('倒序播放');
-      final close = findMaterialTooltip('关闭播放列表');
-      expect(
-        tester.getCenter(reverse).dx,
-        lessThan(tester.getCenter(close).dx),
-      );
-      if (!paged) {
-        expect(
-          tester.getCenter(row(_a)).dy,
-          lessThan(tester.getCenter(row(_b)).dy),
-        );
-      }
-      final initialPosition = session.snapshots.value.position;
-      final initialGeneration = session.sourceGeneration;
-      await tester.tap(reverse);
-      await _frames(tester);
-      expect(findMaterialTooltip('随机播放'), findsOneWidget);
-      if (shuffle) {
-        await tester.tap(findMaterialTooltip('随机播放'));
-        await _frames(tester);
-        expect(find.byIcon(Icons.shuffle), findsOneWidget);
-        expect(findMaterialTooltip('顺序播放'), findsOneWidget);
-      }
-      if (paged) {
-        final reversed = tester.widget<WatchLaterQueuePanel>(panel);
-        expect(reversed.onLoadPrevious, isNull);
-        expect(reversed.onLoadMore, isNotNull);
-        expect(repository.calls, 0);
-      } else {
-        expect(
-          tester.getCenter(row(_b)).dy,
-          lessThan(tester.getCenter(row(_a)).dy),
-        );
-      }
-      expect(session.detail?.summary.id, _b);
-      expect(session.sourceGeneration, initialGeneration);
-      expect(session.snapshots.value.position, initialPosition);
-      expect(engine.opens, 1);
-
-      for (final (id, cid) in [(_a, '101'), (_a, '102')]) {
-        engine.end();
-        await _frames(tester);
-        expect(session.detail?.summary.id, id);
-        expect(session.part?.cid, cid);
-        expect(findMaterialTooltip(shuffle ? '顺序播放' : '随机播放'), findsOneWidget);
-      }
-      engine.end();
-      await _frames(tester);
-      expect(
-        session.detail?.summary.id,
-        mode == PlaybackMode.listLoop ? _b : _a,
-      );
-      expect(engine.opens, mode == PlaybackMode.listLoop ? 4 : 3);
-      expect(repository.calls, paged ? 1 : 0);
-      if (!shuffle) {
-        await tester.tap(findMaterialTooltip('随机播放'));
-        await _frames(tester);
-      }
-      await tester.tap(findMaterialTooltip('顺序播放'));
-      await _frames(tester);
-      expect(findMaterialTooltip('倒序播放'), findsOneWidget);
-      expect(
-        tester.getCenter(row(_a)).dy,
-        lessThan(tester.getCenter(row(_b)).dy),
-      );
-    });
   }
 
   testWidgets(
@@ -1356,7 +808,7 @@ void main() {
                       builder: (_, update) => VideoScreen(
                         id: id,
                         queue: queue,
-                        onOpenQueueVideo: (next, _) => update(() => id = next),
+                        onOpenQueueVideo: (next) => update(() => id = next),
                         playerBuilder: (_, detail, part) => PlaybackPanel(
                           detail: detail,
                           part: part,
@@ -1378,11 +830,7 @@ void main() {
       expect(session.detail?.summary.id, _a);
       expect(engine.options?.startPosition, const Duration(seconds: 8));
 
-      final captionMiniButton = find.descendant(
-        of: find.byType(PlaybackWindowChrome),
-        matching: findMaterialTooltip('迷你小窗'),
-      );
-      await tester.tap(captionMiniButton);
+      await tester.tap(findMaterialTooltip('迷你小窗'));
       await _frames(tester);
       tester.view.physicalSize = const Size(320, 180);
       await _frames(tester);
@@ -1409,9 +857,6 @@ void main() {
         expect(find.byType(VideoSurface), findsOneWidget);
       }
 
-      expect(findMaterialTooltip('还原播放页'), findsNothing);
-      await tester.tap(miniPlayer);
-      await _frames(tester);
       await tester.tap(findMaterialTooltip('还原播放页'));
       tester.view.physicalSize = const Size(1200, 800);
       await _frames(tester);
@@ -1420,74 +865,7 @@ void main() {
       expect(session.detail?.summary.id, _a);
       expect(session.snapshots.value.phase, PlaybackPhase.playing);
       expect(engine.opens, 3);
-      expect(captionMiniButton, findsOneWidget);
-      expect(find.byKey(const ValueKey('player-controls')), findsOneWidget);
-    },
-  );
-
-  testWidgets(
-    'featured always repeats the current source and ordinary playback restores its configured mode',
-    (tester) async {
-      final engine = _Engine();
-      final session = _session(engine);
-      addTearDown(session.close);
-      final video = _video(_a, _parts);
-      final window = _Window();
-      var advances = 0;
-
-      Future<void> show(PlaybackMode mode, {required bool featured}) async {
-        final player = PlaybackPageCommands(
-          previousPart: () {},
-          nextPart: () {},
-          toggleInfo: () {},
-          hasNext: true,
-          onCompleted: () {
-            advances++;
-          },
-          onLoopCompleted: () {
-            advances++;
-          },
-          child: PlaybackPanel(
-            detail: video,
-            part: _parts.first,
-            settings: AppSettings(playbackMode: mode, danmakuEnabled: false),
-            window: window,
-            onToggleComments: () {},
-          ),
-        );
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [playbackSessionProvider.overrideWithValue(session)],
-            child: MaterialApp(
-              home: Scaffold(
-                body: featured ? FeaturedPagingScope(child: player) : player,
-              ),
-            ),
-          ),
-        );
-        await _frames(tester);
-      }
-
-      for (final mode in PlaybackMode.values) {
-        await show(mode, featured: true);
-        final seeks = engine.seeks;
-        final opens = engine.opens;
-        engine.end();
-        engine.end();
-        await _frames(tester);
-        expect(engine.seeks, seeks + 1, reason: mode.name);
-        expect(engine.opens, opens);
-        expect(advances, 0);
-        expect(session.snapshots.value.phase, PlaybackPhase.playing);
-        expect(session.snapshots.value.position, Duration.zero);
-      }
-
-      await show(PlaybackMode.continuous, featured: false);
-      engine.end();
-      await _frames(tester);
-      expect(advances, 1);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await _frames(tester);
+      expect(findMaterialTooltip('迷你小窗'), findsOneWidget);
     },
   );
 
@@ -2012,7 +1390,6 @@ void main() {
     'account',
     'dispose',
     'error',
-    'priority_restore',
   ]) {
     testWidgets('pending related completion stops on $cancel', (tester) async {
       var epoch = 0;
@@ -2068,15 +1445,6 @@ void main() {
           settings.value = settings.value.copyWith(
             continuousRelatedPlayback: false,
           );
-        case 'priority_restore':
-          final original = settings.value;
-          settings.value = original.copyWith(
-            videoContinuation: const VideoContinuation.defaults().copyWith(
-              order: VideoContinuationSource.values.reversed,
-            ),
-          );
-          await _frames(tester);
-          settings.value = original;
         case 'account':
           epoch++;
         case 'dispose':
@@ -2210,7 +1578,7 @@ void main() {
                   id: id,
                   initialCid: cid,
                   queue: queue,
-                  onOpenQueueVideo: (next, _) => update(() {
+                  onOpenQueueVideo: (next) => update(() {
                     id = next;
                     cid = null;
                   }),
@@ -2445,7 +1813,7 @@ void main() {
                     builder: (_, id, _) => VideoScreen(
                       id: id,
                       queue: queue,
-                      onOpenQueueVideo: (id, _) {
+                      onOpenQueueVideo: (id) {
                         advances++;
                         current.value = id;
                       },

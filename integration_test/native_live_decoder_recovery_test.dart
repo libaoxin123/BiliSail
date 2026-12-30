@@ -138,7 +138,7 @@ void main() {
           .widget<mkv.Video>(find.byType(mkv.Video))
           .controller
           .player;
-      expect(await player.getPropertyAsync('demuxer-max-bytes'), '16777216');
+      expect(await player.getPropertyAsync('demuxer-max-bytes'), '8388608');
       expect(await player.getPropertyAsync('demuxer-max-back-bytes'), '0');
       for (var n = 0; n < 2; n++) {
         // ignore: invalid_use_of_protected_member
@@ -175,105 +175,6 @@ void main() {
       await server.close(force: true);
     }
   });
-
-  testWidgets(
-    'a disconnected live FLV reconnects then rotates to a returned line at the live edge',
-    (tester) async {
-      initializePlayerBackend();
-      final directory = Platform.environment['BILI_CONTENT_MEDIA_DIR']!;
-      final flv = await File('$directory/live.flv').readAsBytes();
-      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
-      final requests = <Uri>[];
-      final finish = Completer<void>();
-      server.listen((request) async {
-        requests.add(request.uri);
-        final first = requests.length == 1;
-        request.response.headers.contentType = ContentType('video', 'x-flv');
-        try {
-          request.response.add(flv);
-          await request.response.flush();
-          // Withhold the next bytes from this unbounded response. A fresh
-          // reader of the same URL gets a new stream starting at timestamp zero.
-          if (first) await finish.future;
-          await request.response.close();
-        } on IOException {
-          // The native player can close a timed-out response before cleanup.
-        }
-      });
-      final repository = _LiveRepository(server.port, backup: true);
-      final events = <PlayerDiagnosticEvent>[];
-      final engine = MediaKitEngine(onDiagnostic: events.add);
-      final outcomes = <(int, LiveRecoveryOutcome)>[];
-      var roomChecks = 0;
-      final session = PlaybackSession(
-        engine: engine,
-        repository: _UnusedRepository(),
-        contentRepository: repository,
-        progress: _UnusedProgress(),
-        accountScope: () => 'guest',
-        isRoomLive: (target, _) async {
-          roomChecks++;
-          return target.roomId == '1';
-        },
-        onLiveRecovery: (generation, decision) =>
-            outcomes.add((generation, decision)),
-      );
-      try {
-        await tester.pumpWidget(
-          MaterialApp(home: VideoSurface(engine: engine)),
-        );
-        await _withFrames(
-          tester,
-          session.open(
-            null,
-            null,
-            target: const LivePlaybackTarget('1'),
-            volume: 0,
-          ),
-        );
-        final generation = engine.currentSnapshot.generation;
-        final watch = Stopwatch()..start();
-        bool resumed() =>
-            engine.currentSnapshot.generation > generation &&
-            engine.currentSnapshot.phase == PlaybackPhase.playing &&
-            engine.currentSnapshot.position > const Duration(seconds: 1);
-        while (!resumed() && watch.elapsed < const Duration(seconds: 30)) {
-          await tester.pump(const Duration(milliseconds: 100));
-        }
-        expect(resumed(), isTrue);
-        expect(requests, hasLength(2));
-        expect(requests.first, requests.last);
-        expect(repository.resolutions, 1);
-        expect(roomChecks, 1);
-        expect(outcomes, [(generation, LiveRecoveryOutcome.roomLive)]);
-        final eof = events.singleWhere(
-          (event) => event.kind == PlayerDiagnosticKind.endOfFile,
-        );
-        expect(eof.snapshot.generation, generation);
-        expect(eof.sourceKind, DiagnosticSourceKind.liveProgressive);
-        watch.reset();
-        while ((session.liveLine != 1 || !resumed()) &&
-            watch.elapsed < const Duration(seconds: 30)) {
-          await tester.pump(const Duration(milliseconds: 100));
-        }
-        expect(session.liveLine, 1);
-        expect(resumed(), true);
-        expect(requests.map((request) => request.path), [
-          '/bad.flv',
-          '/bad.flv',
-          '/good.flv',
-        ]);
-        expect(roomChecks, 2);
-        expect(repository.resolutions, 1);
-        expect(session.error, isNull);
-      } finally {
-        finish.complete();
-        await _withFrames(tester, session.close());
-        await tester.pumpWidget(const SizedBox.shrink());
-        await server.close(force: true);
-      }
-    },
-  );
 
   testWidgets('a failed live playlist reload reopens the same stream once', (
     tester,
@@ -375,8 +276,7 @@ void main() {
         failures.every((f) => f.kind == PlayerFailureKind.liveReadTerminated),
         isTrue,
       );
-      expect(failures.length, lessThanOrEqualTo(1));
-      expect(roomChecks, 1);
+      expect(failures.length + roomChecks, 1);
       expect(mediaHeaders, {
         ('BiliSail-Live-Test', 'https://www.bilibili.com'),
       });
@@ -404,10 +304,9 @@ void main() {
 }
 
 final class _LiveRepository implements ContentPlaybackRepository {
-  _LiveRepository(this.port, {this.hls = false, this.backup = false});
+  _LiveRepository(this.port, {this.hls = false});
   final int port;
   final bool hls;
-  final bool backup;
   int resolutions = 0;
   @override
   Future<PlaybackMedia> resolve(
@@ -426,8 +325,6 @@ final class _LiveRepository implements ContentPlaybackRepository {
       video: PlaybackTrack(
         urls: [
           Uri.parse('http://127.0.0.1:$port/$path?token=synthetic-secret'),
-          if (backup)
-            Uri.parse('http://127.0.0.1:$port/good.flv?token=synthetic-backup'),
         ],
         codec: 'avc1',
         bandwidth: 0,

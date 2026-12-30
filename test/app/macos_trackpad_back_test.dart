@@ -130,7 +130,7 @@ void main() {
   }
 
   testWidgets(
-    'single-page Back reuses the player and releases it after the last visit',
+    'single-page Back releases visits and restores the original page',
     (tester) async {
       final router = _router();
       addTearDown(router.dispose);
@@ -144,16 +144,11 @@ void main() {
       router.go('/video/B');
       await tester.pumpAndSettle();
       final secondVideo = tester.element(find.text('page /video/B'));
-      expect(secondVideo, same(firstVideo));
 
       await _back(tester);
       expect(router.routeInformationProvider.value.uri.path, '/user/42');
       expect(tester.element(find.text('page /user/42')), same(profile));
-      expect(find.text('page /video/B', skipOffstage: false), findsNothing);
-      expect(
-        tester.element(find.text('page /video/A', skipOffstage: false)),
-        same(firstVideo),
-      );
+      expect(secondVideo.mounted, isFalse);
       await _back(tester);
       expect(router.routeInformationProvider.value.uri.path, '/video/A');
       expect(tester.element(find.text('page /video/A')), same(firstVideo));

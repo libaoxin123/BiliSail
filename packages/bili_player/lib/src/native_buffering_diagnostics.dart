@@ -53,7 +53,7 @@ Future<NativePlaybackState> sampleNativeBufferingState(
   }
 
   bool? reading, eof;
-  int? bytes, audioCacheMs, videoCacheMs;
+  int? bytes;
   try {
     final Object? cache = jsonDecode(data['demuxer-cache-state'] ?? 'null');
     if (cache is Map<String, Object?>) {
@@ -62,20 +62,6 @@ Future<NativePlaybackState> sampleNativeBufferingState(
       if (cache['fw-bytes'] case final num value
           when value.isFinite && value >= 0 && value <= 1e12) {
         bytes = value.toInt();
-      }
-      if (cache['ts-per-stream'] case final List<Object?> streams) {
-        for (final stream in streams) {
-          if (stream
-              case {
-                'type': final String type,
-                'cache-duration': final num seconds,
-              }
-              when seconds.isFinite && seconds >= 0 && seconds <= 1e12) {
-            final ms = (seconds * 1000).round();
-            if (type == 'audio') audioCacheMs = ms;
-            if (type == 'video') videoCacheMs = ms;
-          }
-        }
       }
     }
   } on FormatException {
@@ -92,8 +78,6 @@ Future<NativePlaybackState> sampleNativeBufferingState(
     cacheBytes: bytes,
     cacheSpeed: number('cache-speed'),
     cacheDurationMs: number('demuxer-cache-duration', scale: 1000),
-    audioCacheDurationMs: audioCacheMs,
-    videoCacheDurationMs: videoCacheMs,
     audioPositionMs: number('audio-pts', scale: 1000),
     nativePositionMs: number('time-pos', scale: 1000),
     avSyncMs: number('avsync', scale: 1000, signed: true),
