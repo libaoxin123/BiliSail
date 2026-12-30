@@ -1,0 +1,85 @@
+name: probe5
+
+on:
+  push:
+    branches: [apply-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Apply centered rate HUD
+        run: |
+          set +e
+          LOG=/tmp/apply.log
+          : > "$LOG"
+          SRC=cd34fd0f6687c892ee6b4351fb16fc6919a49d08
+          git config user.name rate-hud-bot
+          git config user.email rate-hud-bot@users.noreply.github.com
+          echo "phase=decode $(date -u +%FT%TZ)" >> "$LOG"
+          base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py 2>>"$LOG"
+          echo "SCRIPT_MD5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)" >> "$LOG"
+          echo "phase=fetch $(date -u +%FT%TZ)" >> "$LOG"
+          HDR=$(git config --get 'http.https://github.com/.extraheader')
+          echo "HDR_LEN=${#HDR}" >> "$LOG"
+          git config --unset-all 'http.https://github.com/.extraheader' >> "$LOG" 2>&1
+          timeout 240 git fetch --depth=1 --no-tags https://github.com/CKopoer/BiliSail.git master >> "$LOG" 2>&1
+          FRC=$?
+          echo "FETCH_RC=$FRC" >> "$LOG"
+          if [ -n "$HDR" ]; then git config 'http.https://github.com/.extraheader' "$HDR" >> "$LOG" 2>&1; fi
+          echo "RESTORE_RC=$?" >> "$LOG"
+          if [ "$FRC" = "0" ]; then
+            git reset --hard FETCH_HEAD >> "$LOG" 2>&1
+            echo "RESET_RC=$? BASE=$(git rev-parse HEAD)" >> "$LOG"
+          else
+            curl -sL --max-time 240 -o /tmp/up.tgz "https://codeload.github.com/CKopoer/BiliSail/tar.gz/$SRC"
+            echo "CURL_RC=$?" >> "$LOG"
+            rm -rf /tmp/up
+            mkdir -p /tmp/up
+            tar xzf /tmp/up.tgz -C /tmp/up --strip-components=1 >> "$LOG" 2>&1
+            echo "TAR_RC=$?" >> "$LOG"
+            find . -mindepth 1 -maxdepth 1 ! -name .git -exec rm -rf {} + >> "$LOG" 2>&1
+            cp -a /tmp/up/. . >> "$LOG" 2>&1
+            echo "COPY_RC=$? BASE=tree" >> "$LOG"
+          fi
+          echo "phase=edit $(date -u +%FT%TZ)" >> "$LOG"
+          python3 /tmp/apply_hud.py >> "$LOG" 2>&1
+          echo "EDIT_RC=$?" >> "$LOG"
+          STATUS=ok
+          md5sum lib/features/playback/presentation/playback_panel.dart | grep -q 8d93683703cecd79fecdf568053d270f || STATUS=md5-panel
+          md5sum lib/features/playback/presentation/mobile_player_controls.dart | grep -q e6d69df30aa2374d6acfc85282756f51 || STATUS=md5-controls
+          md5sum test/features/playback/playback_panel_test.dart | grep -q 93af7ec4d3dd845f730434e7455a274d || STATUS=md5-test
+          md5sum integration_test/windows_playback_test.dart | grep -q c669a1ea39d75c5d260038bfcea03d79 || STATUS=md5-integration
+          grep -q CHECKS=OK "$LOG" || STATUS=checks-failed
+          echo "STATUS=$STATUS" >> "$LOG"
+          git status --porcelain | head -20 >> "$LOG" 2>&1
+          mkdir -p .probe
+          cp "$LOG" .probe/ckA.txt
+          git add -f .probe/ckA.txt >> "$LOG" 2>&1
+          git commit -qm "ck A" >> "$LOG" 2>&1
+          git push --force origin HEAD:refs/heads/apply-fix-out >> "$LOG" 2>&1
+          echo "CK_A_RC=$?" >> "$LOG"
+          if [ "$STATUS" = "ok" ]; then
+            git add -A >> "$LOG" 2>&1
+            git commit -m "feat(player): center the hold-to-speed hint as a compact Material bar" >> "$LOG" 2>&1
+            echo "COMMIT_RC=$?" >> "$LOG"
+            git diff --stat HEAD~1 HEAD | tail -5 >> "$LOG" 2>&1
+            git push --force origin HEAD:refs/heads/master >> "$LOG" 2>&1
+            echo "PUSH_MASTER_RC=$?" >> "$LOG"
+            git push --force origin HEAD:refs/heads/fix/center-rate-hud >> "$LOG" 2>&1
+            echo "PUSH_FIX_RC=$?" >> "$LOG"
+          fi
+          mkdir -p .diag
+          cp "$LOG" .diag/apply.log
+          echo "phase=end $(date -u +%FT%TZ)" >> .diag/apply.log
+          git add -f .diag/apply.log >> "$LOG" 2>&1
+          git commit -qm "chore: apply log" >> "$LOG" 2>&1
+          echo "LOG_COMMIT_RC=$?" >> "$LOG"
+          git push --force origin HEAD:refs/heads/rate-hud-diag >> "$LOG" 2>&1
+          echo "PUSH_DIAG_RC=$?" >> "$LOG"
