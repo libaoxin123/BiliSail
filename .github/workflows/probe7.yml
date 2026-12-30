@@ -29,12 +29,6 @@ jobs:
           git reset --hard FETCH_HEAD >> "$LOG" 2>&1
           echo "RESET_RC=$? BASE=$(git rev-parse HEAD)" >> "$LOG"
           echo "HEAD_FILES=$(git ls-files | wc -l)" >> "$LOG"
-
-      - name: Edit
-        if: always()
-        run: |
-          set +e
-          LOG=/tmp/apply.log
           python3 /tmp/apply_hud.py >> "$LOG" 2>&1
           echo "EDIT_RC=$?" >> "$LOG"
           md5sum lib/features/playback/presentation/playback_panel.dart >> "$LOG" 2>&1
@@ -42,26 +36,36 @@ jobs:
           md5sum test/features/playback/playback_panel_test.dart >> "$LOG" 2>&1
           md5sum integration_test/windows_playback_test.dart >> "$LOG" 2>&1
           git status --porcelain | head -20 >> "$LOG" 2>&1
+          md5sum lib/features/playback/presentation/playback_panel.dart | grep -q 8d93683703cecd79fecdf568053d270f || echo "STATUS=md5-panel" >> "$LOG"
+          md5sum lib/features/playback/presentation/mobile_player_controls.dart | grep -q e6d69df30aa2374d6acfc85282756f51 || echo "STATUS=md5-controls" >> "$LOG"
+          md5sum test/features/playback/playback_panel_test.dart | grep -q 93af7ec4d3dd845f730434e7455a274d || echo "STATUS=md5-test" >> "$LOG"
+          md5sum integration_test/windows_playback_test.dart | grep -q c669a1ea39d75c5d260038bfcea03d79 || echo "STATUS=md5-integration" >> "$LOG"
+          grep -q CHECKS=OK "$LOG" || echo "STATUS=checks-failed" >> "$LOG"
           mkdir -p .probe
           cp "$LOG" .probe/r3.txt
           git add -f .probe/r3.txt
           git commit -qm r3 >> "$LOG" 2>&1
           git push --force origin HEAD:refs/heads/apply-fix-out >> "$LOG" 2>&1
           echo "R3_PUSH_RC=$?" >> "$LOG"
+          echo "PASSED=$(grep -c STATUS= "$LOG")" >> "$LOG"
 
       - name: Commit
         if: always()
         run: |
           set +e
           LOG=/tmp/apply.log
-          git add -A >> "$LOG" 2>&1
-          git commit -m "feat(player): center the hold-to-speed hint as a compact Material bar" >> "$LOG" 2>&1
-          echo "COMMIT_RC=$?" >> "$LOG"
-          git diff --stat HEAD~1 HEAD | tail -6 >> "$LOG" 2>&1
-          git push --force origin HEAD:refs/heads/master >> "$LOG" 2>&1
-          echo "PUSH_MASTER_RC=$?" >> "$LOG"
-          git push --force origin HEAD:refs/heads/fix/center-rate-hud >> "$LOG" 2>&1
-          echo "PUSH_FIX_RC=$?" >> "$LOG"
+          if [ "$(grep -c 'STATUS=' "$LOG")" = "0" ]; then
+            git add -A >> "$LOG" 2>&1
+            git commit -m "feat(player): center the hold-to-speed hint as a compact Material bar" >> "$LOG" 2>&1
+            echo "COMMIT_RC=$?" >> "$LOG"
+            git diff --stat HEAD~1 HEAD | tail -6 >> "$LOG" 2>&1
+            git push --force origin HEAD:refs/heads/master >> "$LOG" 2>&1
+            echo "PUSH_MASTER_RC=$?" >> "$LOG"
+            git push --force origin HEAD:refs/heads/fix/center-rate-hud >> "$LOG" 2>&1
+            echo "PUSH_FIX_RC=$?" >> "$LOG"
+          else
+            echo "SKIP_PUSH=1" >> "$LOG"
+          fi
           mkdir -p .probe
           cp "$LOG" .probe/r4.txt
           git add -f .probe/r4.txt
