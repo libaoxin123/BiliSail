@@ -1,0 +1,24 @@
+name: probe4
+
+on:
+  push:
+    branches: [probe4]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  p:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          set +e
+          mkdir -p .probe
+          echo "probe4 $(date -u +%FT%TZ)" > .probe/p4.txt
+          git config user.name probe4
+          git config user.email probe4@example.com
+          git add -f .probe/p4.txt
+          git commit -qm p4
+          git push --force origin HEAD:refs/heads/probe4-out
