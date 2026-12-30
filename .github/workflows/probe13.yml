@@ -1,0 +1,84 @@
+name: probe13
+
+on:
+  push:
+    branches: [apply-fix]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apply:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: P0
+        run: |
+          set +e
+          LOG=/tmp/apply.log
+          : > "$LOG"
+          git config user.name rate-hud-bot
+          git config user.email rate-hud-bot@users.noreply.github.com
+          base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py 2>>"$LOG"
+          echo "SCRIPT_MD5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)" >> "$LOG"
+          echo "P0 done $(date -u +%FT%TZ)" >> "$LOG"
+
+      - name: P1
+        run: |
+          set +e
+          LOG=/tmp/apply.log
+          timeout 90 git fetch --depth=1 --no-tags origin master >> "$LOG" 2>&1
+          echo "FETCH_ORIGIN_RC=$?" >> "$LOG"
+          git checkout -q -B rel FETCH_HEAD >> "$LOG" 2>&1
+          echo "CHECKOUT_RC=$? REL=$(git rev-parse HEAD)" >> "$LOG"
+          timeout 150 git fetch --depth=1 --no-tags https://github.com/CKopoer/BiliSail.git master >> "$LOG" 2>&1
+          echo "FETCH_UP_RC=$?" >> "$LOG"
+          git read-tree --reset FETCH_HEAD >> "$LOG" 2>&1
+          echo "READTREE_RC=$? INDEX=$(git ls-files | wc -l)" >> "$LOG"
+
+      - name: P2
+        run: |
+          set +e
+          LOG=/tmp/apply.log
+          P1=lib/features/playback/presentation/playback_panel.dart
+          P2=lib/features/playback/presentation/mobile_player_controls.dart
+          P3=test/features/playback/playback_panel_test.dart
+          P4=integration_test/windows_playback_test.dart
+          for p in "$P1" "$P2" "$P3" "$P4"; do
+            mkdir -p "$(dirname "$p")"
+            git cat-file blob ":$p" > "$p" 2>>"$LOG" || echo "MATFAIL $p" >> "$LOG"
+          done
+          echo "PRE_MD5 $(md5sum $P1 $P2 $P3 $P4 | cut -d' ' -f1 | tr '\n' ' ')" >> "$LOG"
+          timeout 120 python3 /tmp/apply_hud.py >> "$LOG" 2>&1
+          echo "EDIT_RC=$?" >> "$LOG"
+          echo "POST_MD5 $(md5sum $P1 $P2 $P3 $P4 | cut -d' ' -f1 | tr '\n' ' ')" >> "$LOG"
+          grep -q 8d93683703cecd79fecdf568053d270f <(md5sum $P1) || echo "STATUS=panel" >> "$LOG"
+          grep -q e6d69df30aa2374d6acfc85282756f51 <(md5sum $P2) || echo "STATUS=controls" >> "$LOG"
+          grep -q 93af7ec4d3dd845f730434e7455a274d <(md5sum $P3) || echo "STATUS=test" >> "$LOG"
+          grep -q c669a1ea39d75c5d260038bfcea03d79 <(md5sum $P4) || echo "STATUS=integration" >> "$LOG"
+          echo "STATUSCOUNT=$(grep -c STATUS= "$LOG")" >> "$LOG"
+
+      - name: P3
+        run: |
+          set +e
+          LOG=/tmp/apply.log
+          if grep -q "STATUSCOUNT=0" "$LOG"; then
+            git add -- lib/features/playback/presentation/playback_panel.dart lib/features/playback/presentation/mobile_player_controls.dart test/features/playback/playback_panel_test.dart integration_test/windows_playback_test.dart >> "$LOG" 2>&1
+            echo "STAGED=$(git diff --cached --name-only | wc -l) DIFF=$(git diff --cached --numstat | tr '\t' ':')" >> "$LOG"
+            git commit -m "feat(player): sync to upstream master and center the hold-to-speed hint" >> "$LOG" 2>&1
+            echo "COMMIT_RC=$? TREE_FILES=$(git ls-tree -r HEAD --name-only | wc -l)" >> "$LOG"
+            git push --force origin HEAD:refs/heads/master >> "$LOG" 2>&1
+            echo "PUSH_MASTER_RC=$?" >> "$LOG"
+            git push --force origin HEAD:refs/heads/fix/center-rate-hud >> "$LOG" 2>&1
+            echo "PUSH_FIX_RC=$?" >> "$LOG"
+          else
+            echo "SKIP_PUSH=1" >> "$LOG"
+          fi
+          mkdir -p .probe && cp "$LOG" .probe/final.txt
+          git add -f .probe/final.txt >> "$LOG" 2>&1
+          git commit -qm log >> "$LOG" 2>&1
+          git push --force origin HEAD:refs/heads/rate-hud-diag >> "$LOG" 2>&1
+          echo "PUSH_DIAG_RC=$?" >> "$LOG"

@@ -1,98 +1,14 @@
-name: probe12
+name: retired
 
 on:
   push:
-    branches: [apply-fix]
-  workflow_dispatch:
+    branches: [retired-never]
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  apply:
+  noop:
     runs-on: ubuntu-24.04
-    timeout-minutes: 14
     steps:
-      - uses: actions/checkout@v4
-
-      - name: P0
-        run: |
-          set +e
-          LOG=/tmp/apply.log
-          : > "$LOG"
-          echo "ENTER p0 $(date -u +%FT%TZ)" >> "$LOG"
-          git config user.name rate-hud-bot
-          git config user.email rate-hud-bot@users.noreply.github.com
-          echo "CONFIG_RC=$?" >> "$LOG"
-
-      - name: P1
-        if: always()
-        run: |
-          set +e
-          LOG=/tmp/apply.log
-          mk() { git commit --allow-empty -qm "$1" >>"$LOG" 2>&1; git push --force origin HEAD:refs/heads/apply-fix-out >>"$LOG" 2>&1; echo "MK_$1_RC=$?" >>"$LOG"; }
-          echo "ENTER p1 $(date -u +%FT%TZ)" >> "$LOG"
-          mk a1
-          timeout 90 git fetch --depth=1 --no-tags origin master >> "$LOG" 2>&1
-          echo "FETCH_ORIGIN_RC=$? $(date -u +%FT%TZ)" >> "$LOG"
-          mk a2
-          timeout 90 git checkout -q -B rel FETCH_HEAD >> "$LOG" 2>&1
-          echo "CHECKOUT_RC=$? REL=$(git rev-parse HEAD) $(date -u +%FT%TZ)" >> "$LOG"
-          mk a3
-          timeout 150 git fetch --depth=1 --no-tags https://github.com/CKopoer/BiliSail.git master >> "$LOG" 2>&1
-          echo "FETCH_UP_RC=$? $(date -u +%FT%TZ)" >> "$LOG"
-          mk a4
-          timeout 90 git read-tree --reset FETCH_HEAD >> "$LOG" 2>&1
-          echo "READTREE_RC=$? INDEX=$(git ls-files | wc -l) $(date -u +%FT%TZ)" >> "$LOG"
-          mk a5
-
-      - name: P2
-        if: always()
-        run: |
-          set +e
-          LOG=/tmp/apply.log
-          echo "ENTER p2 $(date -u +%FT%TZ)" >> "$LOG"
-          git ls-tree -r --name-only FETCH_HEAD -- lib/features/playback/presentation/playback_panel.dart lib/features/playback/presentation/mobile_player_controls.dart test/features/playback/playback_panel_test.dart integration_test/windows_playback_test.dart >> "$LOG" 2>&1
-          for p in lib/features/playback/presentation/playback_panel.dart lib/features/playback/presentation/mobile_player_controls.dart test/features/playback/playback_panel_test.dart integration_test/windows_playback_test.dart; do
-            mkdir -p "$(dirname $p)"
-            git cat-file blob ":$p" > "$p" 2>>"$LOG"
-            echo "MAT_$p_RC=$?" >> "$LOG"
-          done
-          md5sum lib/features/playback/presentation/playback_panel.dart >> "$LOG" 2>&1
-          base64 -d scripts/rate_hud_apply.py.b64 > /tmp/apply_hud.py 2>>"$LOG"
-          echo "SCRIPT_MD5=$(md5sum /tmp/apply_hud.py | cut -d' ' -f1)" >> "$LOG"
-          timeout 120 python3 /tmp/apply_hud.py >> "$LOG" 2>&1
-          echo "EDIT_RC=$? $(date -u +%FT%TZ)" >> "$LOG"
-          md5sum lib/features/playback/presentation/playback_panel.dart >> "$LOG" 2>&1
-          md5sum lib/features/playback/presentation/mobile_player_controls.dart >> "$LOG" 2>&1
-          md5sum test/features/playback/playback_panel_test.dart >> "$LOG" 2>&1
-          md5sum integration_test/windows_playback_test.dart >> "$LOG" 2>&1
-          echo "STATUSCOUNT=$(grep -c STATUS= "$LOG")" >> "$LOG"
-          mkdir -p .probe && cp "$LOG" .probe/p2.txt
-          git add -f .probe/p2.txt >> "$LOG" 2>&1
-          git commit -qm p2 >> "$LOG" 2>&1
-          git push --force origin HEAD:refs/heads/apply-fix-out >> "$LOG" 2>&1
-          echo "PUSH2_RC=$?" >> "$LOG"
-
-      - name: P3
-        if: always()
-        run: |
-          set +e
-          LOG=/tmp/apply.log
-          echo "ENTER p3 $(date -u +%FT%TZ)" >> "$LOG"
-          if grep -q "STATUSCOUNT=0" "$LOG"; then
-            git add -A >> "$LOG" 2>&1
-            git commit -m "feat(player): sync to upstream master and center the hold-to-speed hint" >> "$LOG" 2>&1
-            echo "COMMIT3_RC=$?" >> "$LOG"
-            git push --force origin HEAD:refs/heads/master >> "$LOG" 2>&1
-            echo "PUSH_MASTER_RC=$?" >> "$LOG"
-            git push --force origin HEAD:refs/heads/fix/center-rate-hud >> "$LOG" 2>&1
-            echo "PUSH_FIX_RC=$?" >> "$LOG"
-          else
-            echo "SKIP_PUSH=1" >> "$LOG"
-          fi
-          mkdir -p .probe && cp "$LOG" .probe/p3.txt
-          git add -f .probe/p3.txt >> "$LOG" 2>&1
-          git commit -qm p3 >> "$LOG" 2>&1
-          git push --force origin HEAD:refs/heads/apply-fix-out >> "$LOG" 2>&1
-          echo "PUSH3_RC=$?" >> "$LOG"
+      - run: echo retired
