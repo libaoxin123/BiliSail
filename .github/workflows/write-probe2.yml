@@ -38,7 +38,7 @@ jobs:
           echo "HDR_LEN=${#HDR}" >> "$LOG"
           git config --unset-all 'http.https://github.com/.extraheader' >> "$LOG" 2>&1
           echo "UNSET_RC=$?" >> "$LOG"
-          git fetch --depth=1 --no-tags https://github.com/CKopoer/BiliSail.git master >> "$LOG" 2>&1
+          timeout 240 git fetch --depth=1 --no-tags https://github.com/CKopoer/BiliSail.git master >> "$LOG" 2>&1
           echo "FETCH_RC=$?" >> "$LOG"
           if [ -n "$HDR" ]; then git config 'http.https://github.com/.extraheader' "$HDR" >> "$LOG" 2>&1; fi
           echo "RESTORE_RC=$?" >> "$LOG"
