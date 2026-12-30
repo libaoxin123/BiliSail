@@ -25,6 +25,14 @@
 
 操作栏位于正文底部，初始可见，向文末阅读时收起，向文首回看时展开。显隐只跟随正文，宽屏右侧评论可使用整栏高度。窄屏点击评论按钮时才首次加载普通评论，宽屏点击会回到右栏首屏。转发和点赞复用动态控制器，收藏按实际读到的 CV／opus 身份提交，服务端确认后更新选中状态和数量。写入结果不明时，用户可从页头刷新并核对。页头还提供复制链接、浏览器打开，以及符合分享条件的专栏发送至消息。
 
+## 专栏阅读历史（2026-12-10）
+
+此前阅读页只加载正文和互动状态，缺少历史写入。现在登录用户首次在前台看到本次加载的正文时，阅读页调用[专栏阅读历史接口](../api-design.md)。后台标签、返回预览和窄屏仅显示评论时先等待正文可见。切换布局、返回正文或重复绘制不会再次上报。关闭页面或切换账号会取消对应请求，上报失败不阻塞阅读，也不自动重放。
+
+旧专栏和回退到旧版的作品使用实际读取的 CV 号。新版图文仅在 `basic.comment_type=12` 时使用 `comment_id_str` 作为 CV 号。文集按阅读的篇目记录，目录、受限正文、普通动态和相簿不提交专栏历史。是否允许评论、是否已返回互动统计均不影响上报。
+
+只读对照 PiliPlus 提交 `217fb54f51f6764176319bbdedab2a7522d75401` 的 `lib/pages/article/controller.dart`、`lib/http/video.dart` 和 `lib/http/api.dart`，核对专栏业务类型和表单字段。离线测试覆盖请求参数、账号隔离、页面可见性和失败去重，未使用真实账号写入云端历史。
+
 ## 参考与验证
 
 - 只读对照 PiliPlus 提交 `217fb54f51f6764176319bbdedab2a7522d75401` 的 `lib/pages/search_panel/article/widgets/item.dart`、`lib/pages/article/{controller,view}.dart`、`lib/http/dynamics.dart`、`lib/utils/url_utils.dart` 和 `lib/models_new/article/article_view/`。借鉴身份分流和读取协议，应用、测试及正文样式独立实现，相关协议见[API 方案](../api-design.md)。
@@ -71,3 +79,21 @@ Windows Release 的脱敏日志记录了鉴权失败。原有发送表单带 Web
 已迁移专栏优先读取新版正文。新版接口返回普通限流时，对已知的 CV 号使用现有专栏接口补读。仅在作品 ID 一致且返回结构化正文时采用该响应。验证码与权限错误继续按原流程处理。
 
 只读对照 PiliPlus 提交 [`217fb54f`](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/217fb54f51f6764176319bbdedab2a7522d75401) 的 `lib/pages/dynamics/widgets/rich_node_panel.dart`、`lib/pages/article/controller.dart` 和 `lib/pages/article/widgets/opus_content.dart`，参考「全文」标记、正文接口与段落顺序。BiliSail 复用现有阅读组件，独立实现动态入口与专栏回退。
+
+## 2026-11-28 消息跳转与顶部相簿
+
+从「回复我的 → 查看原内容」打开的[样本动态](https://t.bilibili.com/1198877805005242402)在图文作品接口中有一个文字段落，两张图片单独放在 `module_top.display.album.pics`。原阅读器只解析 `module_content.paragraphs`，因此能显示文字，却遗漏整组图片。阅读器现在按相簿顺序把图片放在正文段落前，与段落内的配图共用尺寸、预览和原图查看逻辑。受限文章继续只展示访问提示。
+
+私信相簿分享（`source=2`）使用资源 ID 查询动态，普通动态分享（`source=11`）使用动态 ID。通知里的原生 opus 链接进入图文阅读页，专栏和图文的评论链接保留楼层定位。样本的作品 ID 为 `1198877805005242402`，相簿和评论使用 `393655877`、评论类型 11。
+
+匿名读取[图文作品接口](https://api.bilibili.com/x/polymer/web-dynamic/v1/opus/detail?id=1198877805005242402)并用项目的 `ArticleClient` 重放，依次得到两张图和一个文字段落。两张图的宽高分别为 2048 × 1536 和 1080 × 1080，原图及阅读器使用的缩略图共四个地址均返回 HTTP 200。在 Flutter 无头运行时使用同一响应和实际缩略图打开阅读页，两张预览均已绘制，解码尺寸分别为 1280 × 960 和 1080 × 1080。
+
+[消息工作区回归](../../test/app/account_workspace_test.dart)使用本地图片验证回复及 @ 通知。窄屏从定位楼层返回正文，宽屏在评论旁阅读。两种布局都能显示预览，从第二张图打开整组原图，并回到原消息列表。
+
+## 2026-12-28 长专栏滚动后选区偏移
+
+[#284](https://github.com/CKopoer/BiliSail/issues/284) 报告 Windows 上滚动长专栏后，鼠标选区和复制内容一起向下偏移。用 240 段离线正文滚到 75% 后拖选「正文第 180 段」，旧代码在应用界面缩放 110% 时复制出下方的「末行」，90% 时复制为空，100% 时正确。报告未注明应用缩放档位。
+
+原先的 `SelectionArea` 包住滚动视图。Flutter 3.50.2 先在局部坐标中加上滚动距离，再转换到全局坐标，最后减去未经缩放的滚动距离。应用界面缩放后，误差随滚动距离累积。[专栏滚动视图](../../lib/features/article/presentation/article_scroll_view.dart)改为在视口内统一选择正文，按文档坐标记录两端，跨段时按当前滚动位置换回指针坐标。段落测高和懒加载保持不变。
+
+[组件回归](../../test/features/article/article_reader_test.dart)覆盖 90%、100%、110%、150% 下的鼠标拖选与 Ctrl+C，以及 125% 下的反向局部拖选、键盘扩选和跨屏拖到边缘自动滚动。未构建应用，Windows 实机仍待验收。

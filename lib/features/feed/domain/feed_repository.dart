@@ -1,3 +1,6 @@
+import '../../../domain/recommendation_card.dart';
+import '../../../domain/recommendation_playback_context.dart';
+import '../../../domain/recommendation_settings.dart';
 import '../../../domain/page_result.dart';
 import '../../../domain/request_cancellation.dart';
 import '../../../domain/video.dart';
@@ -32,7 +35,7 @@ abstract interface class FeedRepository {
 
 /// Rankings are an optional capability, separate from recommendation pagination.
 abstract interface class RankingFeedRepository {
-  /// Ranking region IDs are independent of the legacy newlist categories.
+  /// Only regions listed in the official ranking directory have charts.
   Future<List<VideoCategory>> loadRankingCategories({
     required RequestCancellation cancellation,
   });
@@ -70,6 +73,19 @@ abstract interface class RecommendationFeedbackRepository {
   });
 }
 
+abstract interface class VideoFeedbackRepository
+    implements RecommendationFeedbackRepository {
+  Future<RecommendationFeedback> videoFeedback({
+    required String aid,
+    required String ownerMid,
+    required String trackId,
+    required bool story,
+    RecommendationFeedback? storyCard,
+    required String fromSpmid,
+    required RequestCancellation cancellation,
+  });
+}
+
 abstract interface class AppRecommendationFeedRepository {
   Future<PageResult<VideoSummary>> loadAppRecommendations({
     required AppRecommendationRequest request,
@@ -88,6 +104,31 @@ abstract interface class DesktopRecommendationFeedRepository {
 abstract interface class RecommendationPublicationTimeRepository {
   Future<DateTime?> loadPublicationTime(
     VideoId id, {
+    required RequestCancellation cancellation,
+  });
+}
+
+abstract interface class RecommendationReportingRepository {
+  Future<void> reportRecommendations(
+    List<RecommendationEvent> events, {
+    required RequestCancellation cancellation,
+  });
+}
+
+typedef FeaturedSeed = ({
+  VideoId video,
+  String? cid,
+  String? aid,
+  String? trackId,
+  StoryCardContext? storyCard,
+});
+
+abstract interface class FeaturedFeedRepository {
+  Future<PageResult<VideoSummary>> loadFeatured({
+    required FeaturedSource source,
+    required int batch,
+    required bool refresh,
+    FeaturedSeed? seed,
     required RequestCancellation cancellation,
   });
 }

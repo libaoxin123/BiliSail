@@ -14,6 +14,7 @@ import 'package:bilisail/features/playback/application/playback_session.dart';
 import 'package:bilisail/features/video/application/video_controller.dart';
 import 'package:bilisail/features/video/application/video_extras_controller.dart';
 import 'package:bilisail/features/video/presentation/video_screen.dart';
+import 'package:bilisail/shared/ui/comment_rich_content.dart';
 import 'package:bilisail/shared/ui/comments_panel.dart';
 import 'package:bilisail/shared/ui/smooth_scroll_behavior.dart';
 import 'package:flutter/gestures.dart';
@@ -57,11 +58,115 @@ final _season = PgcSeason(
 );
 
 void main() {
+  testWidgets('returning from replies reuses only matching row measurements', (
+    tester,
+  ) async {
+    final container = await _mount(tester, pgc: false);
+    final provider = commentsProviderFor(_target);
+    final controller = container.read(provider.notifier);
+    final root = container.read(provider).items.first;
+    var measures = 0;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget case CommentRichContent(layoutOnly: true)) measures++;
+    };
+    addTearDown(() => debugOnRebuildDirtyWidget = null);
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final change in ['none', 'width', 'scale', 'none']) {
+      await controller.openReplies(root);
+      await tester.pumpAndSettle();
+      if (change == 'width') {
+        tester.view.physicalSize = const Size(360, 800);
+      } else if (change == 'scale') {
+        tester.platformDispatcher.textScaleFactorTestValue = 1.25;
+      }
+      await tester.pumpAndSettle();
+      measures = 0;
+      controller.closeReplies();
+      await tester.pumpAndSettle();
+      expect(measures, change == 'none' ? isZero : greaterThanOrEqualTo(40));
+    }
+    measures = 0;
+    await controller.load(refresh: true);
+    await tester.pumpAndSettle();
+    expect(measures, greaterThanOrEqualTo(40));
+  });
+
+  testWidgets('short paused video leaves room to drag the comments', (
+    tester,
+  ) async {
+    final container = await _mount(
+      tester,
+      pgc: false,
+      size: const Size(844, 390),
+    );
+    final session = container.read(playbackSessionProvider);
+    session.snapshots.value = session.snapshots.value.copyWith(
+      phase: PlaybackPhase.paused,
+    );
+    await tester.pumpAndSettle();
+    final list = _list();
+    expect(list.hitTestable(), findsOneWidget);
+    await tester.drag(list, const Offset(0, -350));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.byKey(_player)).dy, kToolbarHeight);
+    expect(tester.takeException(), isNull);
+  });
   for (final pgc in [false, true]) {
+    testWidgets(
+      '${pgc ? 'PGC' : 'video'} paused header gives space to comments and restores their reading position',
+      (tester) async {
+        final container = await _mount(tester, pgc: pgc);
+        final session = container.read(playbackSessionProvider);
+        final player = tester.element(find.byKey(_player));
+        double visibleHeight() => tester.getBottomLeft(find.byKey(_player)).dy;
+        final list = tester.widget<ListView>(_list()).controller!;
+        void publish(PlaybackPhase phase) {
+          session.snapshots.value = session.snapshots.value.copyWith(
+            phase: phase,
+            desiredPlaying: phase == PlaybackPhase.playing,
+          );
+        }
+
+        publish(PlaybackPhase.paused);
+        await tester.pumpAndSettle();
+        expect(visibleHeight(), 520);
+        await tester.drag(_list(), const Offset(0, -640));
+        await tester.pumpAndSettle();
+        expect(visibleHeight(), kToolbarHeight);
+        final saved = list.offset;
+        expect(saved, greaterThan(0));
+
+        publish(PlaybackPhase.playing);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 70));
+        expect(visibleHeight(), inExclusiveRange(kToolbarHeight, 390 * 9 / 16));
+        await tester.pumpAndSettle();
+        expect(visibleHeight(), 390 * 9 / 16);
+        expect(list.offset, closeTo(saved, .01));
+        publish(PlaybackPhase.paused);
+        await tester.pumpAndSettle();
+        expect(visibleHeight(), 390 * 9 / 16);
+        final drag = await tester.startGesture(tester.getCenter(_list()));
+        await drag.moveBy(const Offset(0, -24));
+        await tester.pump();
+        await drag.moveBy(const Offset(0, -60));
+        await tester.pump();
+        expect(visibleHeight(), lessThan(390 * 9 / 16));
+        expect(list.offset, closeTo(saved, .01));
+        await drag.up();
+        await tester.pumpAndSettle();
+        expect(tester.element(find.byKey(_player)), same(player));
+        expect(tester.takeException(), isNull);
+      },
+    );
     for (final size in [const Size(390, 800), const Size(844, 390)]) {
       testWidgets(
         '${pgc ? 'PGC' : 'video'} composer stays above a changing mobile keyboard at $size',
         (tester) async {
+          const padding = FakeViewPadding(bottom: 34);
+          tester.view.padding = tester.view.viewPadding = padding;
+          addTearDown(tester.view.resetPadding);
+          addTearDown(tester.view.resetViewPadding);
           await _mount(tester, pgc: pgc, size: size, signedIn: true);
           addTearDown(tester.view.resetViewInsets);
           final player = tester.element(find.byKey(_player));
@@ -74,11 +179,17 @@ void main() {
           await tester.enterText(field, '保留草稿\n第二行');
           await tester.pumpAndSettle();
           final focus = FocusManager.instance.primaryFocus;
+          final composer = find
+              .ancestor(of: field, matching: find.byType(SingleChildScrollView))
+              .first;
+          expect(tester.getRect(composer).bottom, size.height - 34);
+          tester.view.padding = const FakeViewPadding();
           for (final inset in [100.0, 180.0, 240.0, 200.0, 120.0]) {
             tester.view.viewInsets = FakeViewPadding(bottom: inset);
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 16));
             final keyboardTop = size.height - inset;
+            expect(tester.getRect(composer).bottom, keyboardTop);
             expect(
               tester.getRect(field).bottom,
               lessThanOrEqualTo(keyboardTop),
@@ -97,7 +208,13 @@ void main() {
             expect(tester.takeException(), isNull);
           }
           tester.view.resetViewInsets();
+          tester.view.padding = padding;
           await tester.pumpAndSettle();
+          // In a short landscape viewport the player and details scroll
+          // together again once the keyboard has closed.
+          await tester.ensureVisible(composer);
+          await tester.pumpAndSettle();
+          expect(tester.getRect(composer).bottom, size.height - 34);
           expect(tester.widget<TextField>(field).controller!.text, '保留草稿\n第二行');
           expect(tester.takeException(), isNull);
         },
@@ -130,6 +247,7 @@ void main() {
       (const VideoDimensions(1080, 1920), 520.0),
       (const VideoDimensions(1080, 1080), 390.0),
       (const VideoDimensions(1000, 1100), 429.0),
+      (const VideoDimensions(1200, 1080), 351.0),
     ]) {
       testWidgets(
         '${pgc ? 'PGC' : 'video'} ${dimensions.width}x${dimensions.height} comments share player collapse and retain offsets',
@@ -193,6 +311,9 @@ void main() {
           await tester.pump();
           expect(scroll.offset, 0);
           expect(_height(tester), greaterThan(390 * 9 / 16));
+          await down.moveBy(const Offset(0, 500));
+          await tester.pump();
+          expect(_height(tester), closeTo(expanded, .01));
           await down.up();
           await tester.pumpAndSettle();
           expect(tester.element(find.byKey(_player)), same(player));
@@ -213,7 +334,15 @@ void main() {
         main.jumpTo(200);
         await tester.pumpAndSettle();
         final heightBefore = _height(tester);
+        final listX = tester.getTopLeft(_list()).dx;
+        final composer = find.byType(TextField).last;
+        final composerRect = tester.getRect(composer);
         await controller.openReplies(root);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 60));
+        expect(tester.getTopLeft(_list()).dx, greaterThan(listX));
+        expect(tester.getRect(composer), composerRect);
+        expect(_height(tester), heightBefore);
         await tester.pumpAndSettle();
         expect(_height(tester), heightBefore);
         final replies = tester.widget<ListView>(_list()).controller!;
@@ -226,7 +355,28 @@ void main() {
         await tester.pumpAndSettle();
         expect(_height(tester), 390 * 9 / 16);
         expect(replies.offset, greaterThan(0));
+        await tester.tap(find.text('最早'));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(commentsProviderFor(_target)).replySort,
+          CommentSort.latest,
+        );
+        expect(replies.offset, 0);
+        expect(_height(tester), 390 * 9 / 16);
+        replies.jumpTo(200);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('最新'));
+        await tester.pumpAndSettle();
+        expect(
+          container.read(commentsProviderFor(_target)).replySort,
+          CommentSort.earliest,
+        );
+        expect(replies.offset, 0);
+        expect(_height(tester), 390 * 9 / 16);
         controller.closeReplies();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.getTopLeft(_list()).dx, lessThan(listX));
         await tester.pumpAndSettle();
         expect(main.offset, closeTo(200, .01));
         await controller.openReplies(root);
@@ -373,17 +523,19 @@ class _Comments extends Fake implements CommentsRepository {
   @override
   Future<CommentPage> replies(
     String oid,
-    String rootId,
+    CommentEntry thread,
     int page,
-    RequestCancellation cancellation,
-  ) async => CommentPage(
+    RequestCancellation cancellation, {
+    required CommentSort? sort,
+    String? cursor,
+  }) async => CommentPage(
     items: List.generate(
       40,
       (index) => CommentEntry(
         id: 'reply-$index',
         author: '回复用户',
         message: '回复内容 $index',
-        rootId: rootId,
+        rootId: thread.id,
       ),
     ),
     hasMore: false,

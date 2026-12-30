@@ -112,7 +112,11 @@ void main() {
         await tester.tap(find.text('打开播放器配置'));
         await tester.pumpAndSettle();
       }
-      if (entry != 'appearance') {
+      if (entry == 'appearance') {
+        await tester.ensureVisible(find.text('界面字体'));
+        await tester.tap(find.text('界面字体'));
+        await tester.pumpAndSettle();
+      } else {
         final dropdown = find.byKey(const ValueKey('danmaku-font'));
         await tester.ensureVisible(dropdown);
         await tester.pumpAndSettle();
@@ -155,11 +159,80 @@ void main() {
             : repository.value.font,
         entry == 'appearance'
             ? DanmakuFontPreference.harmonyOsSans
-            : AppFontPreference.harmonyOsSans,
+            : AppFontPreference.douyinSans,
       );
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('subtitle tab saves and restores its own font selection', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(650, 850);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final repository = _Repository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          settingsRepositoryProvider.overrideWithValue(repository),
+          systemFontCatalogProvider.overrideWithValue(_Catalog()),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showPlayerSettings(context, tab: 2),
+                child: const Text('打开字幕样式'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开字幕样式'));
+    await tester.pumpAndSettle();
+
+    final dropdown = find.byType(DropdownButton<SubtitleFontPreference>);
+    expect(
+      tester.widget<DropdownButton<SubtitleFontPreference>>(dropdown).value,
+      SubtitleFontPreference.interface,
+    );
+    await tester.tap(dropdown);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('HarmonyOS Sans').last);
+    await tester.pumpAndSettle();
+    expect(repository.value.subtitleFont, SubtitleFontPreference.harmonyOsSans);
+
+    await tester.tap(find.text('选择系统字体'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Segoe UI'));
+    await tester.pumpAndSettle();
+    expect(repository.value.subtitleFont, SubtitleFontPreference.installed);
+    expect(repository.value.subtitleSystemFontFamily, 'Segoe UI');
+    expect(repository.value.font, AppSettings.defaultFont);
+    expect(
+      repository.value.danmakuFont,
+      const AppSettings.defaults().danmakuFont,
+    );
+
+    final container = ProviderScope.containerOf(tester.element(dropdown));
+    container.invalidate(settingsControllerProvider);
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<DropdownButton<SubtitleFontPreference>>(dropdown).value,
+      SubtitleFontPreference.installed,
+    );
+    expect(find.text('系统字体：Segoe UI'), findsOneWidget);
+    await container.read(settingsControllerProvider.notifier).resetToDefaults();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<DropdownButton<SubtitleFontPreference>>(dropdown).value,
+      SubtitleFontPreference.interface,
+    );
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets(
     'unavailable saved font, refresh failure and cancel preserve selection',

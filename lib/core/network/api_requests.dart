@@ -50,7 +50,7 @@ class ApiRequests implements ApiSessionProvider {
   }) async {
     final epoch = _epoch;
     final signal = ApiCancellation();
-    cancellation?.onCancel(signal.cancel);
+    final detach = cancellation?.onCancel(signal.cancel);
     _active.add(signal);
     final watch = Stopwatch()..start();
     var outcome = CoreDiagnosticOutcome.success;
@@ -89,6 +89,7 @@ class ApiRequests implements ApiSessionProvider {
           : CoreDiagnosticOutcome.failed;
       rethrow;
     } finally {
+      detach?.call();
       _active.remove(signal);
       diagnostics?.record(
         CoreDiagnosticEvent.requestFinished,
@@ -99,6 +100,36 @@ class ApiRequests implements ApiSessionProvider {
       );
     }
   }
+}
+
+const _tripleEndpoints = {'video_triple', 'video_triple_app'};
+const _videoInteractionLabels = {
+  'video_like': '点赞',
+  'video_like_app': '点赞',
+  'video_favorite': '收藏',
+  'video_favorite_app': '收藏',
+  'favorite_folders': '读取收藏夹',
+  'video_action_state': '读取互动状态',
+};
+
+AppFailure _videoInteractionFailure(ApiFailure error) {
+  final action = _videoInteractionLabels[error.endpointId];
+  final denied = error.category == ApiFailureCategory.permission;
+  final message = switch ((error.endpointId, error.businessCode)) {
+    ('video_like' || 'video_like_app', 65004) => '取消点赞失败',
+    ('video_like' || 'video_like_app', 65006) => '已点赞，请刷新互动状态',
+    ('video_favorite' || 'video_favorite_app', 11201) => '已收藏，请刷新收藏夹',
+    ('video_favorite' || 'video_favorite_app', 11202) => '已取消收藏，请刷新收藏夹',
+    ('video_favorite' || 'video_favorite_app', 11203) => '已达到收藏上限',
+    (_, -400) => '$action请求参数有误',
+    (_, 10003) => '$action失败，稿件不存在',
+    _ => denied ? '哔哩哔哩拒绝了$action请求' : '$action失败',
+  };
+  final code = error.businessCode;
+  return AppFailure(
+    denied ? AppFailureKind.permission : AppFailureKind.unknown,
+    code == null ? message : '$message（错误码 $code）',
+  );
 }
 
 AppFailure mapApiFailure(ApiFailure error) => switch (error.category) {
@@ -120,10 +151,26 @@ AppFailure mapApiFailure(ApiFailure error) => switch (error.category) {
         : (error.httpStatus ?? 0) >= 500
         ? const AppFailure(AppFailureKind.network, '服务暂时不可用，请稍后重试')
         : const AppFailure(AppFailureKind.protocol, '服务返回了暂不支持的状态，请稍后重试'),
+  ApiFailureCategory.authentication
+      when error.businessCode == -400 &&
+          _videoInteractionLabels.containsKey(error.endpointId) =>
+    _videoInteractionFailure(error),
+  ApiFailureCategory.permission || ApiFailureCategory.unavailable
+      when _videoInteractionLabels.containsKey(error.endpointId) =>
+    _videoInteractionFailure(error),
   ApiFailureCategory.authentication => const AppFailure(
     AppFailureKind.authentication,
     '需要登录，或当前登录已失效',
   ),
+  ApiFailureCategory.permission
+      when _tripleEndpoints.contains(error.endpointId) =>
+    AppFailure(AppFailureKind.permission, switch (error.businessCode) {
+      final int code => '哔哩哔哩拒绝了三连请求（错误码 $code）',
+      null => '哔哩哔哩拒绝了三连请求',
+    }),
+  ApiFailureCategory.permission
+      when error.endpointId == 'video_coin_verification' =>
+    const AppFailure(AppFailureKind.permission, '暂时无法完成投币安全验证，请稍后重试'),
   ApiFailureCategory.permission => AppFailure(
     AppFailureKind.permission,
     switch (error.videoAccessKind) {
@@ -134,6 +181,15 @@ AppFailure mapApiFailure(ApiFailure error) => switch (error.category) {
       _ => '当前账号没有观看权限，或内容存在地区限制',
     },
   ),
+  ApiFailureCategory.rateLimited
+      when error.requiresVerification &&
+          const {
+            'video_coin',
+            'video_coin_app',
+            ..._tripleEndpoints,
+            'video_coin_verification',
+          }.contains(error.endpointId) =>
+    const AppFailure(AppFailureKind.rateLimited, '暂时无法完成投币安全验证，请稍后重试'),
   ApiFailureCategory.rateLimited => AppFailure(
     AppFailureKind.rateLimited,
     error.requiresVerification
@@ -150,6 +206,29 @@ AppFailure mapApiFailure(ApiFailure error) => switch (error.category) {
     AppFailureKind.protocol,
     '服务返回了暂不支持的数据，请稍后重试',
   ),
+  ApiFailureCategory.unavailable
+      when const {
+        'video_coin',
+        'video_coin_app',
+        ..._tripleEndpoints,
+      }.contains(error.endpointId) =>
+    AppFailure(AppFailureKind.unknown, switch (error.businessCode) {
+      -102 => '账号已被封停，无法投币',
+      -104 => '硬币余额不足',
+      10003 => '稿件不存在，无法投币',
+      34002 => '不能给自己的稿件投币',
+      34003 => '所选硬币数量不符合稿件的投币限制',
+      34004 => '投币间隔太短，请稍后再试',
+      34005 => '已达到该稿件的投币上限',
+      final int code when _tripleEndpoints.contains(error.endpointId) =>
+        '三连失败（哔哩哔哩错误码 $code）',
+      null when _tripleEndpoints.contains(error.endpointId) => '三连暂不可用，请稍后重试',
+      final int code => '投币失败（哔哩哔哩错误码 $code）',
+      null => '投币暂不可用，请稍后重试',
+    }),
+  ApiFailureCategory.unavailable
+      when error.endpointId == 'video_coin_verification' =>
+    const AppFailure(AppFailureKind.unknown, '暂时无法完成投币安全验证，请稍后重试'),
   ApiFailureCategory.unavailable => const AppFailure(
     AppFailureKind.playback,
     '当前内容暂不可用，请稍后重试',

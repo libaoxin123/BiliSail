@@ -1,10 +1,16 @@
+import 'package:bilisail/core/presentation/television_scope.dart';
+import 'package:flutter/services.dart';
+
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:bilisail/app/interface_scale.dart';
 import 'package:bilisail/app/router.dart';
 import 'package:bilisail/core/network/api_requests.dart';
+import 'package:bilisail/core/platform/bilibili_webview.dart';
 import 'package:bilisail/core/presentation/app_image_provider.dart';
+import 'package:bilisail/core/presentation/workspace_activity.dart';
 import 'package:bilisail/core/storage/image_byte_cache.dart';
 import 'package:bilisail/domain/app_failure.dart';
 import 'package:bilisail/domain/article_address.dart';
@@ -37,6 +43,7 @@ import 'package:bilisail/shared/ui/dynamic_post_interactions.dart';
 import 'package:bilisail/shared/ui/image_viewer.dart';
 import 'package:bilisail/shared/ui/post_author_header.dart';
 import 'package:bilisail/shared/ui/post_card_surface.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -44,6 +51,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../support/dynamic_fakes.dart';
 import '../../support/input_test_app.dart';
 import '../../support/material_tooltip_finder.dart';
+import '../../support/text_selection.dart';
 
 const _column = ArticleAddress(ArticleKind.column, '789');
 const _commentTarget = CommentTarget('789', CommentTargetType.article);
@@ -53,6 +61,76 @@ const _settings = AppSettings.defaults(
 );
 
 void main() {
+  testWidgets(
+    'opus lottery opens from the reader without leaving the article',
+    (tester) async {
+      final target = Uri.https('www.bilibili.com', '/h5/lottery/result', {
+        'business_id': _opus.id,
+      });
+      final opened = <Uri>[];
+      await _mountReader(
+        tester,
+        address: _opus,
+        document: ArticleDocument(
+          url: _opus.webUri,
+          title: '正文',
+          dynamicId: _opus.id,
+          blocks: [
+            ArticleBlock(
+              ArticleBlockKind.paragraph,
+              text: [
+                (
+                  text: '互动抽奖',
+                  link: target,
+                  bold: false,
+                  italic: false,
+                  strike: false,
+                ),
+              ],
+            ),
+          ],
+        ),
+        comments: DynamicCommentsFake(),
+        lottery: (context, uri, {onRepost}) async {
+          opened.add(uri);
+          expect(onRepost, isNotNull);
+        },
+      );
+      expect(opened, isEmpty);
+      await tester.tapAt(
+        tester.getTopLeft(find.text('互动抽奖')) + const Offset(12, 12),
+      );
+      await tester.pumpAndSettle();
+      expect(opened, [target]);
+      expect(find.byType(ArticleScreen), findsOneWidget);
+    },
+  );
+
+  testWidgets('TV articles page through plain text and return to the top', (
+    tester,
+  ) async {
+    await _mountReader(
+      tester,
+      television: true,
+      size: const Size(840, 500),
+      document: _document(_column, '测试', '连续文字内容。' * 1800),
+      comments: DynamicCommentsFake(),
+    );
+    final position = tester
+        .widget<CustomScrollView>(
+          find.byKey(const PageStorageKey('article-reading')),
+        )
+        .controller!
+        .position;
+    expect(position.pixels, 0);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+    await tester.pumpAndSettle();
+    expect(position.pixels, greaterThan(100));
+    await tester.tap(findMaterialTooltip('回到文章顶部'));
+    await tester.pumpAndSettle();
+    expect(position.pixels, 0);
+  });
+
   test(
     'validates article destinations without interpreting dynamic IDs as cv IDs',
     () {
@@ -73,6 +151,9 @@ void main() {
   testWidgets(
     'opens direct links, collections and their articles as retained pages',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1280, 850);
+      addTearDown(tester.view.reset);
       final auth = DynamicAuthFake(signedIn: false);
       addTearDown(auth.stream.close);
       final repository = _Repository((address, _) async {
@@ -84,6 +165,9 @@ void main() {
       });
       final router = createBiliRouter(
         initialLocation: _column.location,
+        windowControlsBuilder: (_) => const SizedBox(width: 138, height: 44),
+        accountBuilder: (_) => const SizedBox.square(dimension: 44),
+        dragRegionBuilder: (_, child) => child,
         playerBuilder: (_, _, _) => const SizedBox.shrink(),
       );
       addTearDown(router.dispose);
@@ -101,6 +185,14 @@ void main() {
       expect(find.byType(ArticleScreen), findsOneWidget);
       expect(router.routeInformationProvider.value.uri.path, _column.location);
       expect(find.byType(Dialog), findsNothing);
+      final bar = find.byKey(const ValueKey('workspace-integrated-header'));
+      final back = find.byKey(const ValueKey('workspace-back'));
+      final heading = find.byKey(const ValueKey('workspace-page-heading'));
+      expect(
+        find.descendant(of: bar, matching: find.text('专栏')),
+        findsOneWidget,
+      );
+      expect(tester.getCenter(heading).dx, closeTo(640, .1));
       expect(find.text('旧文章正文').hitTestable(), findsOneWidget);
       await tester.tap(find.text('示例文集'));
       await tester.pumpAndSettle();
@@ -109,6 +201,11 @@ void main() {
         '/article-list/12',
       );
       expect(find.text('文集目录'), findsOneWidget);
+      expect(
+        find.descendant(of: bar, matching: find.text('文集')),
+        findsOneWidget,
+      );
+      expect(findMaterialTooltip('更多操作'), findsNothing);
       final first = find.text('第一篇'), second = find.text('第二篇');
       expect(
         tester.getTopLeft(first).dy,
@@ -116,6 +213,23 @@ void main() {
       );
       await tester.tap(findMaterialTooltip('切换为倒序'));
       await tester.pumpAndSettle();
+      for (final width in [599.0, 600.0, 1280.0]) {
+        tester.view.physicalSize = Size(width, 850);
+        await tester.pumpAndSettle();
+        final sort = findMaterialTooltip('切换为正序');
+        expect(sort.hitTestable(), findsOneWidget);
+        expect(
+          find.descendant(of: bar, matching: sort),
+          width >= 600 ? findsOneWidget : findsNothing,
+        );
+        if (width >= 600) {
+          expect(
+            tester.getRect(heading).right,
+            lessThanOrEqualTo(tester.getRect(sort).left),
+          );
+        }
+        expect(tester.takeException(), isNull);
+      }
       expect(
         tester.getTopLeft(second).dy,
         lessThan(tester.getTopLeft(first).dy),
@@ -124,13 +238,15 @@ void main() {
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, _opus.location);
       expect(find.text('整篇图文正文').hitTestable(), findsOneWidget);
-      await tester.tap(findMaterialTooltip('返回').hitTestable().last);
+      expect(findMaterialTooltip('切换为正序'), findsNothing);
+      await tester.tap(back);
       await tester.pumpAndSettle();
       expect(
         tester.getTopLeft(second).dy,
         lessThan(tester.getTopLeft(first).dy),
       );
-      await tester.tap(findMaterialTooltip('返回').hitTestable().last);
+      expect(findMaterialTooltip('切换为正序').hitTestable(), findsOneWidget);
+      await tester.tap(back);
       await tester.pumpAndSettle();
       expect(find.text('旧文章正文').hitTestable(), findsOneWidget);
       await tester.tapAt(
@@ -138,13 +254,14 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, _opus.location);
-      await tester.tap(findMaterialTooltip('返回').hitTestable().last);
+      await tester.tap(back);
       await tester.pumpAndSettle();
-      await tester.tap(findMaterialTooltip('返回').hitTestable().last);
+      await tester.tap(back);
       await tester.pumpAndSettle();
       expect(router.routeInformationProvider.value.uri.path, '/');
       expect(repository.reads, [_column, _opus, _opus]);
     },
+    variant: TargetPlatformVariant.only(TargetPlatform.windows),
   );
 
   for (final fromFeed in [false, true]) {
@@ -269,9 +386,134 @@ void main() {
         final viewer = tester.widget<ImageViewer>(find.byType(ImageViewer));
         expect(viewer.request.images, images);
         expect(viewer.request.initialIndex, 3);
+        expect(articles.history, isEmpty);
       },
     );
   }
+
+  test(
+    'a migrated column reports its CV once even if the write times out',
+    () async {
+      final auth = DynamicAuthFake();
+      addTearDown(auth.stream.close);
+      final articles = _Repository(
+        (_, _) async => ArticleDocument(
+          url: _opus.webUri,
+          title: '迁移后的专栏',
+          blocks: _longArticle(paragraphs: 1).blocks,
+          commentTarget: _commentTarget,
+          commentForbidden: true,
+          stats: const ArticleStats(),
+        ),
+      )..pending = Completer<void>();
+      final container = ProviderContainer.test(
+        overrides: [
+          articleRepositoryProvider.overrideWithValue(articles),
+          authRepositoryProvider.overrideWithValue(auth),
+        ],
+      );
+      final provider = articleProvider(_opus);
+      container.listen(provider, (_, _) {});
+      final reading = await container.read(provider.future);
+      expect(articles.history, isEmpty);
+      final write = reading.markRead();
+      await reading.markRead();
+      expect(articles.history, ['789']);
+      articles.pending!.completeError(
+        const AppFailure(AppFailureKind.timeout, '超时'),
+      );
+      await write;
+      await reading.markRead();
+      expect(articles.history, ['789']);
+      expect(container.read(provider).requireValue.document, reading.document);
+    },
+  );
+
+  test(
+    'history follows the reading session and skips restricted content',
+    () async {
+      final auth = DynamicAuthFake();
+      addTearDown(auth.stream.close);
+      var epoch = 0;
+      final articles = _Repository(
+        (_, _) async => _longArticle(
+          paragraphs: 1,
+          accessMessage: epoch == 2 ? '暂无权限' : null,
+        ),
+      );
+      final container = ProviderContainer.test(
+        overrides: [
+          articleRepositoryProvider.overrideWithValue(articles),
+          authRepositoryProvider.overrideWithValue(auth),
+          sessionEpochProvider.overrideWithValue(() => epoch),
+        ],
+      );
+      final provider = articleProvider(_column);
+      container.listen(provider, (_, _) {});
+      final stale = await container.read(provider.future);
+      epoch++;
+      await stale.markRead();
+      expect(articles.history, isEmpty);
+      auth.change(const AuthState(status: AuthStatus.signedIn, mid: '8'));
+      final current = await container.read(provider.future);
+      articles.pending = Completer<void>();
+      final write = current.markRead();
+      expect(articles.history, ['789']);
+      epoch++;
+      auth.change(const AuthState(status: AuthStatus.signedIn, mid: '9'));
+      final restricted = await container.read(provider.future);
+      expect(articles.lastWrite!.isCancelled, isTrue);
+      articles.pending!.complete();
+      await write;
+      await restricted.markRead();
+      expect(articles.history, ['789']);
+    },
+  );
+
+  testWidgets('a loaded preview waits for activation and reports only once', (
+    tester,
+  ) async {
+    final auth = DynamicAuthFake();
+    addTearDown(auth.stream.close);
+    final articles = _Repository((_, _) async => _longArticle(paragraphs: 1));
+    final active = ValueNotifier(false);
+    addTearDown(active.dispose);
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [
+          authRepositoryProvider.overrideWithValue(auth),
+          articleRepositoryProvider.overrideWithValue(articles),
+        ],
+        child: MaterialApp(
+          home: Scaffold(
+            body: ValueListenableBuilder(
+              valueListenable: active,
+              builder: (_, value, child) => WorkspaceActivity(
+                active: value,
+                previewing: !value,
+                child: child!,
+              ),
+              child: ArticleScreen(
+                address: _column,
+                onOpenUser: (_) {},
+                onOpenLink: (_) {},
+                onOpenWeb: (_) {},
+                onLogin: () {},
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('正文第 0 段'), findsOneWidget);
+    expect(articles.history, isEmpty);
+    for (final value in [true, false, true]) {
+      active.value = value;
+      await tester.pumpAndSettle();
+      expect(articles.history, ['789']);
+    }
+  });
 
   testWidgets('iOS Back retraces an article dialog comment thread', (
     tester,
@@ -450,6 +692,96 @@ void main() {
         );
       }
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final scale in [
+    InterfaceScalePreference.percent90,
+    InterfaceScalePreference.percent100,
+    InterfaceScalePreference.percent110,
+    InterfaceScalePreference.percent150,
+  ]) {
+    testWidgets(
+      'mouse copies the paragraph under the cursor after scrolling at ${scale.percent}%',
+      (tester) async {
+        await _scrollIntoArticle(tester, scale);
+        const target = '正文第 180 段';
+        expect(find.text(target).hitTestable(), findsOneWidget);
+        expect(await selectAndCopyText(tester, find.text(target)), target);
+      },
+    );
+  }
+
+  testWidgets(
+    'reverse drag selects only the digits under the pointer on a scaled line',
+    (tester) async {
+      await _scrollIntoArticle(tester, InterfaceScalePreference.percent125);
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.descendant(
+          of: find.text('正文第 180 段'),
+          matching: find.byType(RichText),
+        ),
+      );
+      final digits = paragraph
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 4, extentOffset: 7),
+          )
+          .single
+          .toRect();
+      final mouse = await tester.startGesture(
+        paragraph.localToGlobal(digits.centerRight - const Offset(1, 0)),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveTo(
+        paragraph.localToGlobal(digits.centerLeft + const Offset(1, 0)),
+      );
+      await mouse.up();
+      await mouse.removePointer();
+      await tester.pumpAndSettle();
+      expect(_selectedArticleText(tester), '180');
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.shiftLeft);
+      await tester.pumpAndSettle();
+      expect(_selectedArticleText(tester), ' 180');
+    },
+  );
+
+  testWidgets(
+    'scaled selection stays anchored across paragraphs and edge scrolling',
+    (tester) async {
+      final position = await _scrollIntoArticle(
+        tester,
+        InterfaceScalePreference.percent125,
+      );
+      final reader = find.byKey(const PageStorageKey('article-reading'));
+      final before = position.pixels;
+      final first = find.text('正文第 180 段');
+      final mouse = await tester.startGesture(
+        tester.getTopLeft(first) + const Offset(1, 12),
+        kind: PointerDeviceKind.mouse,
+      );
+      await mouse.moveTo(tester.getCenter(find.text('正文第 182 段')));
+      await tester.pumpAndSettle();
+      const selected = '正文第 180 段正文第 181 段正文第 182 段';
+      expect(_selectedArticleText(tester), selected);
+      expect(position.pixels, before);
+
+      await mouse.moveTo(tester.getBottomLeft(reader) + const Offset(220, 20));
+      for (var i = 0; i < 70; i++) {
+        await tester.pump(const Duration(milliseconds: 35));
+      }
+      expect(position.pixels, greaterThan(before + position.viewportDimension));
+      await mouse.moveTo(tester.getCenter(find.text('正文第 199 段')));
+      await tester.pumpAndSettle();
+      await mouse.up();
+      await mouse.removePointer();
+      final expected = _longArticle().blocks
+          .sublist(180, 200)
+          .expand((block) => block.text)
+          .map((run) => run.text)
+          .join();
+      expect(_selectedArticleText(tester), expected);
     },
   );
 
@@ -822,7 +1154,7 @@ void main() {
     },
   );
 
-  test('favorite locks uncertain writes and discards a previous session completion', () async {
+  test('favorite can be retried after an unknown result and ignores an old session response', () async {
     final auth = DynamicAuthFake();
     addTearDown(auth.stream.close);
     final articles = _Repository((_, _) async => _longArticle());
@@ -843,13 +1175,12 @@ void main() {
       const AppFailure(AppFailureKind.timeout, '超时'),
     );
     expect(await result, contains('未确认'));
-    expect(container.read(provider).uncertain, isTrue);
-    await controller.toggle(false, 4);
     expect(articles.writes, hasLength(1));
+    expect(container.read(provider).favorite, isNull);
 
-    container.invalidate(provider);
     articles.pending = Completer<void>();
-    final retry = container.read(provider.notifier).toggle(false, 4);
+    final retry = controller.toggle(false, 4);
+    expect(articles.writes, hasLength(2));
     epoch++;
     auth.change(const AuthState(status: AuthStatus.guest));
     expect(container.read(provider).favorite, isNull);
@@ -1057,6 +1388,36 @@ ScrollbarPainter _scrollbarPainter(WidgetTester tester, Finder scrollbar) =>
         .whereType<ScrollbarPainter>()
         .single;
 
+String? _selectedArticleText(WidgetTester tester) {
+  final containers = find.descendant(
+    of: find.byKey(const PageStorageKey('article-reading')),
+    matching: find.byType(SelectionContainer),
+  );
+  return tester
+      .widget<SelectionContainer>(containers.first)
+      .delegate
+      ?.getSelectedContent()
+      ?.plainText;
+}
+
+Future<ScrollPosition> _scrollIntoArticle(
+  WidgetTester tester,
+  InterfaceScalePreference scale,
+) async {
+  await _mountReader(
+    tester,
+    comments: DynamicCommentsFake(),
+    document: _longArticle(),
+    settings: _WritableSettings()
+      .._saved = _settings.copyWith(interfaceScale: scale),
+  );
+  final reader = find.byKey(const PageStorageKey('article-reading'));
+  final position = tester.widget<CustomScrollView>(reader).controller!.position;
+  position.jumpTo(position.maxScrollExtent * .75);
+  await tester.pumpAndSettle();
+  return position;
+}
+
 Future<void> _mountReader(
   WidgetTester tester, {
   required CommentsRepository comments,
@@ -1072,21 +1433,27 @@ Future<void> _mountReader(
   ValueChanged<Uri>? onOpenWeb,
   AppImageCache? imageCache,
   OriginalImageRepository? originals,
+  bool television = false,
+  LotteryPageOpener? lottery,
 }) async {
   await tester.binding.setSurfaceSize(size);
   addTearDown(() => tester.binding.setSurfaceSize(null));
   final auth = DynamicAuthFake(signedIn: false);
   addTearDown(auth.stream.close);
-  final reader = ArticleScreen(
-    address: address,
-    onOpenUser: onOpenUser ?? (_) {},
-    onOpenLink: (_) {},
-    onOpenWeb: onOpenWeb ?? (_) {},
-    onLogin: onLogin ?? () {},
+  final reader = InterfaceScale(
+    child: ArticleScreen(
+      address: address,
+      onOpenUser: onOpenUser ?? (_) {},
+      onOpenLink: (_) {},
+      onOpenWeb: onOpenWeb ?? (_) {},
+      onLogin: onLogin ?? () {},
+    ),
   );
   await tester.pumpWidget(
     ProviderScope(
       overrides: [
+        if (lottery != null)
+          lotteryPageOpenerProvider.overrideWithValue(lottery),
         articleRepositoryProvider.overrideWithValue(
           _Repository((_, _) async => document),
         ),
@@ -1112,7 +1479,16 @@ Future<void> _mountReader(
           child: MediaQuery(
             data: MediaQuery.of(context)
                 .copyWith(textScaler: TextScaler.linear(scale)),
-            child: imageCache == null
+            child: television
+                ? TelevisionScope(
+                    enabled: true,
+                    safeInsetPercent: 4,
+                    economy: false,
+                    chooseMode: null,
+                    offerMode: null,
+                    child: child!,
+                  )
+                : imageCache == null
                 ? child!
                 : AppImageCacheScope(cache: imageCache, child: child!),
           ),
@@ -1241,8 +1617,19 @@ final class _WritableSettings implements SettingsRepository {
 
 final class _Repository extends Fake implements ArticleRepository {
   final writes = <(ArticleAddress, bool)>[];
+  final history = <String>[];
   Completer<void>? pending;
   RequestCancellation? lastWrite;
+
+  @override
+  Future<void> reportHistory(
+    String cvId,
+    RequestCancellation cancellation,
+  ) async {
+    lastWrite = cancellation;
+    history.add(cvId);
+    await pending?.future;
+  }
 
   @override
   Future<void> setFavorite(

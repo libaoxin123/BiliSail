@@ -3,9 +3,12 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:webview_all/webview_all.dart';
 
+import '../../domain/request_cancellation.dart';
 import '../../shared/ui/app_dialog.dart';
 import '../presentation/app_input_host.dart';
+import '../presentation/television_scope.dart';
 import 'passport_captcha_page.dart';
+import 'passport_web_focus.dart';
 import 'passport_webview_environment.dart';
 
 export 'passport_captcha_page.dart';
@@ -13,8 +16,10 @@ export 'passport_captcha_page.dart';
 Future<PassportCaptchaProof?> showPassportCaptcha(
   BuildContext context,
   String gt,
-  String challenge,
-) async {
+  String challenge, {
+  RequestCancellation? cancellation,
+}) async {
+  if (cancellation?.isCancelled == true) return null;
   final released = Completer<void>();
   var created = false;
   final event = await showAppDialog<PassportCaptchaEvent>(
@@ -22,7 +27,7 @@ Future<PassportCaptchaProof?> showPassportCaptcha(
     barrierDismissible: false,
     builder: (_) {
       created = true;
-      return _CaptchaDialog(gt, challenge, released);
+      return _CaptchaDialog(gt, challenge, released, cancellation);
     },
   );
   // A route completes before its closing animation and native view disposal.
@@ -47,15 +52,21 @@ Future<PassportCaptchaProof?> showPassportCaptcha(
 }
 
 class _CaptchaDialog extends StatefulWidget {
-  const _CaptchaDialog(this.gt, this.challenge, this.released);
+  const _CaptchaDialog(
+    this.gt,
+    this.challenge,
+    this.released,
+    this.cancellation,
+  );
   final String gt, challenge;
   final Completer<void> released;
+  final RequestCancellation? cancellation;
   @override
   State<_CaptchaDialog> createState() => _CaptchaDialogState();
 }
 
 class _CaptchaDialogState extends State<_CaptchaDialog> {
-  PassportWebViewEnvironment? _environment;
+  PrivateWebViewEnvironment? _environment;
   WebViewController? _controller;
   WebViewWidget? _webView;
   String? _error;
@@ -63,10 +74,20 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
   bool _finished = false;
   Timer? _timeout;
   Timer? _loadTimeout;
+  void Function()? _detachCancellation;
   late final Future<void> _initialization;
   @override
   void initState() {
     super.initState();
+    _detachCancellation = widget.cancellation?.onCancel(() {
+      scheduleMicrotask(() {
+        if (!mounted || _finished) return;
+        final route = ModalRoute.of(context);
+        if (route != null && route.isActive) {
+          route.navigator?.removeRoute(route);
+        }
+      });
+    });
     _timeout = Timer(const Duration(minutes: 3), () {
       _failPage('验证已超时，请关闭后重试');
     });
@@ -80,7 +101,7 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
 
   Future<void> _initialize() async {
     try {
-      final environment = await PassportWebViewEnvironment.create();
+      final environment = await PrivateWebViewEnvironment.create();
       _environment = environment;
       if (!mounted || _finished) return;
       final controller = environment.session.controller;
@@ -137,6 +158,7 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
   @override
   void dispose() {
     _finished = true;
+    _detachCancellation?.call();
     _timeout?.cancel();
     _loadTimeout?.cancel();
     unawaited(_releaseEnvironment());
@@ -177,12 +199,20 @@ class _CaptchaDialogState extends State<_CaptchaDialog> {
                     child: CircularProgressIndicator(strokeWidth: 2),
                   ),
                 IconButton(
+                  autofocus: TelevisionScope.active(context),
                   tooltip: '关闭安全验证',
                   icon: const Icon(Icons.close),
                   onPressed: () => Navigator.pop(context),
                 ),
               ],
             ),
+            if (TelevisionScope.active(context) &&
+                _error == null &&
+                _controller != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: PassportWebFocus(controller: _controller!),
+              ),
             Expanded(
               child: _error != null
                   ? Center(child: Text(_error!))

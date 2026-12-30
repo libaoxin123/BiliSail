@@ -53,6 +53,17 @@ abstract interface class ApiFormTransport {
   });
 }
 
+abstract interface class ApiBytesTransport {
+  Future<ApiHttpResponse> postBytes(
+    Uri uri, {
+    required Uint8List bytes,
+    required String contentType,
+    required Map<String, String> headers,
+    required Duration timeout,
+    ApiCancellation? cancellation,
+  });
+}
+
 abstract interface class ApiJsonTransport {
   Future<ApiHttpResponse> postJson(
     Uri uri, {
@@ -80,6 +91,7 @@ final class DioApiTransport
         ApiTransport,
         ApiHeadTransport,
         ApiFormTransport,
+        ApiBytesTransport,
         ApiJsonTransport,
         ApiMultipartTransport,
         ApiBoundedTransport {
@@ -98,7 +110,7 @@ final class DioApiTransport
       throw const ApiFailure(ApiFailureCategory.cancelled, 'transport');
     }
     final token = CancelToken();
-    cancellation?.whenCancelled.then((_) => token.cancel());
+    final detach = cancellation?.onCancel(() => token.cancel());
     Future<ApiHttpResponse> receive() async {
       final response = await _dio.get<ResponseBody>(
         uri.toString(),
@@ -123,11 +135,10 @@ final class DioApiTransport
           body.add(chunk);
         }
       }
-      return ApiHttpResponse(
-        response.statusCode ?? 0,
-        body.takeBytes(),
-        response.headers.map,
-      );
+      return ApiHttpResponse(response.statusCode ?? 0, body.takeBytes(), {
+        for (final e in response.headers.map.entries)
+          e.key.toLowerCase(): e.value,
+      });
     }
 
     try {
@@ -153,7 +164,12 @@ final class DioApiTransport
     } on Exception {
       // A streamed IO/decompression failure may arrive after Dio returned the
       // response headers. Keep it inside the transport failure boundary.
+      if (cancellation?.isCancelled == true) {
+        throw const ApiFailure(ApiFailureCategory.cancelled, 'transport');
+      }
       throw const ApiFailure(ApiFailureCategory.network, 'transport');
+    } finally {
+      detach?.call();
     }
   }
 
@@ -163,9 +179,10 @@ final class DioApiTransport
     required Map<String, String> headers,
     required Duration timeout,
     ApiCancellation? cancellation,
-  }) => _send(
+  }) => getBounded(
     uri,
     headers: headers,
+    maxBytes: 4 * 1024 * 1024,
     timeout: timeout,
     cancellation: cancellation,
   );
@@ -197,6 +214,23 @@ final class DioApiTransport
     timeout: timeout,
     cancellation: cancellation,
     body: Uri(queryParameters: fields).query,
+  );
+
+  @override
+  Future<ApiHttpResponse> postBytes(
+    Uri uri, {
+    required Uint8List bytes,
+    required String contentType,
+    required Map<String, String> headers,
+    required Duration timeout,
+    ApiCancellation? cancellation,
+  }) => _send(
+    uri,
+    headers: headers,
+    body: bytes,
+    contentType: contentType,
+    timeout: timeout,
+    cancellation: cancellation,
   );
 
   Future<ApiHttpResponse> _send(

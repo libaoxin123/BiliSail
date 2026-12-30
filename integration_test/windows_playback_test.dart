@@ -14,6 +14,7 @@ import 'package:bilisail/shared/ui/app_notice.dart';
 import 'package:bilisail/core/platform/desktop_window_chrome.dart';
 import 'package:bilisail/core/network/api_requests.dart';
 import 'package:bilisail/core/platform/window_service.dart';
+import 'package:bilisail/core/platform/window_size_policy.dart';
 import 'package:bilisail/core/storage/credential_store.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
 import 'package:bilisail/domain/video.dart';
@@ -33,6 +34,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
+import 'package:window_manager/window_manager.dart' show windowManager;
 
 import 'support/multi_view_binding.dart';
 
@@ -139,6 +141,87 @@ void main() {
       } finally {
         await manager.close();
         await restarted.close();
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
+    },
+  );
+
+  testWidgets(
+    'SDR quality switches reuse the native player and replace both tracks',
+    (tester) async {
+      initializePlayerBackend();
+      final path = Platform.environment['BILI_TEST_MEDIA_DIR']!;
+      final engine = MediaKitEngine();
+      final session = PlaybackSession(
+        engine: engine,
+        repository: _FakePlaybackRepository(
+          File('$path/video.mp4').uri,
+          File('$path/audio.m4a').uri,
+          lowVideo: File('$path/video_preview.mp4').uri,
+        ),
+        progress: _NoopProgressStore(),
+        accountScope: () => 'guest',
+      );
+      const part = VideoPart(
+        cid: 'switch',
+        page: 1,
+        title: 'local',
+        duration: Duration(seconds: 12),
+      );
+      final detail = VideoDetail(
+        summary: const VideoSummary(
+          id: VideoId('BV1abc123456'),
+          title: 'quality',
+          coverUrl: '',
+          author: 'fixture',
+          duration: Duration(seconds: 12),
+        ),
+        description: '',
+        parts: const [part],
+      );
+      try {
+        await tester.pumpWidget(
+          MaterialApp(home: VideoSurface(engine: engine)),
+        );
+        await session.open(detail, part, desiredPlaying: false, volume: 0);
+        expect(session.error, isNull);
+        await session.seek(const Duration(seconds: 2));
+        final backend = engine.activeBackend;
+        expect(backend, isNotNull);
+        expect(engine.currentSnapshot.videoDimensions?.width, 320);
+        await session.changeQuality(64);
+        expect(session.error, isNull);
+        expect(engine.activeBackend, same(backend));
+        expect(engine.currentSnapshot.videoDimensions?.width, 160);
+        expect(engine.currentSnapshot.phase, PlaybackPhase.paused);
+        expect(
+          (engine.currentSnapshot.position.inMilliseconds - 2000).abs(),
+          lessThan(300),
+        );
+        await session.play();
+        await _until(
+          tester,
+          () => engine.currentSnapshot.position.inMilliseconds > 2300,
+        );
+        final before = engine.currentSnapshot.position;
+        await session.changeQuality(80);
+        expect(session.error, isNull);
+        expect(engine.activeBackend, same(backend));
+        expect(engine.currentSnapshot.videoDimensions?.width, 320);
+        expect(
+          engine.currentSnapshot.position,
+          greaterThanOrEqualTo(before - const Duration(milliseconds: 300)),
+        );
+        await _until(
+          tester,
+          () =>
+              engine.currentSnapshot.position >
+              before + const Duration(milliseconds: 300),
+        );
+        expect(engine.inspectDiagnostics().hasDecodedAudio, isTrue);
+        expect(engine.inspectDiagnostics().hasDecodedVideo, isTrue);
+      } finally {
+        await session.close();
         await tester.pumpWidget(const SizedBox.shrink());
       }
     },
@@ -384,8 +467,6 @@ void main() {
       );
       expect(observed.containsKey('/video.mp4'), isTrue);
       expect(observed.containsKey('/audio.m4a'), isTrue);
-      expect(observed['/video.mp4']?.any((range) => range != null), isTrue);
-      expect(observed['/audio.m4a']?.any((range) => range != null), isTrue);
       await engine.pause();
       final paused = engine.currentSnapshot.position;
       await tester.pump(const Duration(milliseconds: 700));
@@ -401,6 +482,9 @@ void main() {
         () => engine.currentSnapshot.position >= const Duration(seconds: 7),
       );
       expect(engine.currentSnapshot.rate, 2);
+      for (final ranges in observed.values) {
+        expect(ranges, everyElement(matches(r'^bytes=(\d+)-(\d+)$')));
+      }
       final generation = engine.currentSnapshot.generation;
       await tester.pumpWidget(
         MaterialApp(
@@ -922,7 +1006,7 @@ void main() {
           tester.getTopLeft(surfaceTarget) + const Offset(130, 70),
         );
         await tester.pump(const Duration(milliseconds: 400));
-        for (final width in [940.0, 420.0, 320.0, 940.0, 400.0]) {
+        for (final width in [940.0, 320.0, 300.0, 940.0, 320.0]) {
           panelWidth.value = width;
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 100));
@@ -1268,12 +1352,14 @@ void main() {
               valueListenable: navigationMode,
               builder: (context, mode, _) => BiliAppShell(
                 navigationMode: mode,
+                onWindowTitleChanged: window.setTitle,
                 onActivateBrowser: () => unawaited(window.activate()),
                 playbackWindowBuilder:
                     (
                       context, {
                       required child,
                       required playback,
+                      required playbackTitle,
                       required keepPlaybackMounted,
                       required activationToken,
                       required onClose,
@@ -1281,6 +1367,7 @@ void main() {
                       required onHome,
                       required onError,
                     }) => DesktopPlaybackWindow(
+                      title: playbackTitle,
                       keepPlaybackMounted: keepPlaybackMounted,
                       activationToken: activationToken,
                       onCloseRequested: onClose,
@@ -1288,6 +1375,7 @@ void main() {
                       playback: playback == null
                           ? null
                           : WorkspacePlaybackWindow(
+                              title: playbackTitle,
                               theme: BiliTheme.light(),
                               shortcuts: const AppSettings.defaults().shortcuts,
                               onBack: onBack,
@@ -1303,52 +1391,52 @@ void main() {
                 windowControlsBuilder: (_) => const DesktopWindowControls(),
                 dragRegionBuilder: (_, child) =>
                     DesktopDragRegion(child: child),
-                pageBuilder: (context, tab) => tab.isVideo
-                    ? Row(
-                        children: [
-                          Expanded(
-                            child: Center(
-                              child: SizedBox(
-                                width: 640,
-                                child: AspectRatio(
-                                  aspectRatio: 16 / 9,
-                                  child: Builder(
-                                    builder: (context) => PlaybackPanel(
-                                      detail: VideoDetail(
-                                        summary: VideoSummary(
-                                          id: VideoId(
-                                            tab.location.pathSegments.last,
-                                          ),
-                                          title: detail.summary.title,
-                                          coverUrl: '',
-                                          author: 'fixture',
-                                          duration: part.duration,
-                                        ),
-                                        description: '',
-                                        parts: [part],
+                pageBuilder: (context, tab) {
+                  if (!tab.isVideo) return const Center(child: Text('本地工作区首页'));
+                  WorkspacePageNavigation.maybeOf(context)?.updateMediaTitle
+                      ?.call(detail.summary.title);
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: Center(
+                          child: SizedBox(
+                            width: 640,
+                            child: AspectRatio(
+                              aspectRatio: 16 / 9,
+                              child: Builder(
+                                builder: (context) => PlaybackPanel(
+                                  detail: VideoDetail(
+                                    summary: VideoSummary(
+                                      id: VideoId(
+                                        tab.location.pathSegments.last,
                                       ),
-                                      part: part,
-                                      settings: AppSettings(
-                                        navigationMode: mode,
-                                        danmakuEnabled: false,
-                                      ),
-                                      onToggleComments: () {},
-                                      window:
-                                          WindowServiceScope.maybeOf(context) ??
-                                          window,
+                                      title: detail.summary.title,
+                                      coverUrl: '',
+                                      author: 'fixture',
+                                      duration: part.duration,
                                     ),
+                                    description: '',
+                                    parts: [part],
                                   ),
+                                  part: part,
+                                  settings: AppSettings(
+                                    navigationMode: mode,
+                                    danmakuEnabled: false,
+                                  ),
+                                  onToggleComments: () {},
+                                  window:
+                                      WindowServiceScope.maybeOf(context) ??
+                                      window,
                                 ),
                               ),
                             ),
                           ),
-                          TextButton(
-                            onPressed: () {},
-                            child: const Text('推荐视频测试'),
-                          ),
-                        ],
-                      )
-                    : const Center(child: Text('本地工作区首页')),
+                        ),
+                      ),
+                      TextButton(onPressed: () {}, child: const Text('推荐视频测试')),
+                    ],
+                  );
+                },
                 child: child,
               ),
             ),
@@ -1402,6 +1490,7 @@ void main() {
         await session.seek(const Duration(milliseconds: 1700));
         await session.setRate(1.5);
         expect(find.byType(PlaybackPanel), findsOneWidget);
+        expect(await windowManager.getTitle(), '工作区本地视频 - BiliSail');
         final beforeHiding = engine.currentSnapshot.position;
         await tester.tap(find.byKey(const ValueKey('workspace-tab-home')));
         await _until(
@@ -1412,6 +1501,7 @@ void main() {
                   beforeHiding + const Duration(milliseconds: 400),
         );
         final retainedPosition = engine.currentSnapshot.position;
+        expect(await windowManager.getTitle(), '首页 - BiliSail');
         expect(
           retainedPosition,
           greaterThanOrEqualTo(const Duration(milliseconds: 1700)),
@@ -1602,14 +1692,25 @@ void main() {
           () => findMaterialTooltip('全屏（F）').evaluate().isNotEmpty,
         );
         final nativeWindow = NativePlaybackWindow(playbackView.viewId);
+        expect(nativeWindow.title, '工作区本地视频 - BiliSail');
+        expect(await windowManager.getTitle(), '首页 - BiliSail');
         // Saved geometry can reopen this fixture maximized. Establish the
         // normal-window case explicitly before testing fullscreen restoration.
         nativeWindow.restore();
         await _until(tester, () => !nativeWindow.isMaximized);
-        nativeWindow.resize(1000, 700);
+        // SetWindowPos uses physical pixels; the minimum is in logical pixels.
+        final requested =
+            WindowSizePolicy.desktopConstraints.constrain(
+              const Size(1000, 700) / playbackView.devicePixelRatio,
+            ) *
+            playbackView.devicePixelRatio;
+        nativeWindow.resize(requested.width.ceil(), requested.height.ceil());
         await tester.pump(const Duration(milliseconds: 150));
         final userSize = nativeWindow.outerSize;
-        expect(userSize, const Size(1000, 700));
+        expect(
+          userSize,
+          Size(requested.width.ceilToDouble(), requested.height.ceilToDouble()),
+        );
         expect(playbackView.viewId, isNot(primaryView?.viewId));
         final playbackWindow = WindowServiceScope.maybeOf(
           tester.element(find.byType(PlaybackPanel)),
@@ -1749,6 +1850,58 @@ void main() {
           'NATIVE_DUAL_WINDOWS oneSession=true twoViews=true reusedWindow=true restoredPosition=true restoredPause=true restoredRate=true preservesResize=true preservesMaximize=true nativeBack=true closeReturnsToBrowse=true maximizedReopenTwice=true',
         );
         expect(tester.takeException(), isNull);
+
+        navigationMode.value = WorkspaceNavigationMode.singlePage;
+        await tester.pump();
+        router.go('/video/BV1abc111111');
+        await _until(
+          tester,
+          () =>
+              session.detail?.summary.id.value == 'BV1abc111111' &&
+              engine.currentSnapshot.phase == PlaybackPhase.playing,
+        );
+        await session.setVolume(0);
+        await session.pause();
+        await session.seek(const Duration(milliseconds: 2700));
+        await session.setRate(1.5);
+        final firstGeneration = session.sourceGeneration;
+        router.go('/video/BV1abc222222');
+        await _until(
+          tester,
+          () =>
+              session.detail?.summary.id.value == 'BV1abc222222' &&
+              !session.isResolving &&
+              engine.inspectDiagnostics().hasDecodedVideo,
+        );
+        expect(session.sourceGeneration, greaterThan(firstGeneration));
+        expect(find.byType(PlaybackPanel, skipOffstage: false), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await _until(
+          tester,
+          () =>
+              session.detail?.summary.id.value == 'BV1abc111111' &&
+              !session.isResolving &&
+              !engine.currentSnapshot.desiredPlaying &&
+              engine.inspectDiagnostics().hasDecodedVideo &&
+              engine.inspectDiagnostics().hasDecodedAudio,
+        );
+        expect(
+          engine.currentSnapshot.position.inMilliseconds,
+          closeTo(2700, 150),
+        );
+        expect(engine.currentSnapshot.rate, 1.5);
+        expect(find.byType(VideoSurface, skipOffstage: false), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await _until(
+          tester,
+          () => engine.currentSnapshot.phase == PlaybackPhase.idle,
+        );
+        expect(find.byType(PlaybackPanel, skipOffstage: false), findsNothing);
+        expect(find.text('本地工作区首页'), findsOneWidget);
+        debugPrint(
+          'NATIVE_SINGLE_WORKSPACE restoredPosition=true restoredPause=true restoredRate=true',
+        );
+        expect(tester.takeException(), isNull);
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         await session.close();
@@ -1760,9 +1913,10 @@ void main() {
 }
 
 final class _FakePlaybackRepository implements PlaybackRepository {
-  const _FakePlaybackRepository(this.videoUri, this.audioUri);
+  const _FakePlaybackRepository(this.videoUri, this.audioUri, {this.lowVideo});
   final Uri videoUri;
   final Uri audioUri;
+  final Uri? lowVideo;
 
   @override
   Future<PlaybackMedia> resolve(
@@ -1772,10 +1926,14 @@ final class _FakePlaybackRepository implements PlaybackRepository {
     VideoCodecPreference preferredCodec = VideoCodecPreference.h264,
     required RequestCancellation cancellation,
   }) async => PlaybackMedia(
-    video: PlaybackTrack(urls: [videoUri], codec: 'avc1', bandwidth: 1000000),
+    video: PlaybackTrack(
+      urls: [quality == 64 ? lowVideo ?? videoUri : videoUri],
+      codec: 'avc1',
+      bandwidth: 1000000,
+    ),
     audio: PlaybackTrack(urls: [audioUri], codec: 'mp4a', bandwidth: 64000),
-    quality: 80,
-    qualities: const [80],
+    quality: lowVideo == null ? 80 : quality,
+    qualities: lowVideo == null ? const [80] : const [80, 64],
     duration: const Duration(seconds: 12),
     headers: const {},
   );

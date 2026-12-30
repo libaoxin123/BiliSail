@@ -5,6 +5,7 @@ import 'package:html/parser.dart' as parser;
 
 import '../models.dart';
 import '../models/article_models.dart';
+import 'dynamic_lottery.dart';
 import 'web_comment_target.dart';
 import 'web_count.dart';
 
@@ -35,6 +36,7 @@ final class ArticleParser {
     for (final value in _list(item['modules'])) {
       final module = articleMap(value);
       for (final key in const [
+        'module_top',
         'module_title',
         'module_author',
         'module_content',
@@ -53,12 +55,20 @@ final class ArticleParser {
     final like = articleMap(stats?['like']);
     final favorite = articleMap(stats?['favorite']);
     final forward = articleMap(stats?['forward']);
+    final display = articleMap(modules['module_top']?['display']);
+    final album = articleMap(display['album']);
     return _document(
       title: _text(modules['module_title']?['text']),
       author: modules['module_author'] ?? const {},
       published: modules['module_author']?['pub_ts'],
       blocks: blocked == null
-          ? _paragraphs(modules['module_content']?['paragraphs']).toList()
+          ? [
+              ..._list(album['pics']).take(18).map(_picture).nonNulls,
+              ..._paragraphs(
+                modules['module_content']?['paragraphs'],
+                dynamicId: id,
+              ),
+            ]
           : const [],
       accessMessage: blocked == null
           ? null
@@ -91,8 +101,10 @@ final class ArticleParser {
 
   ApiArticle legacy(Map<String, Object?> data, String id) {
     final content = _text(data['content']);
+    final dynamicId = articleId(data['dyn_id_str']);
     final blocks = _paragraphs(
       articleMap(articleMap(data['opus'])['content'])['paragraphs'],
+      dynamicId: dynamicId,
     ).toList();
     if (blocks.isEmpty) {
       if (data['type'] == 3 || data['type'] == '3') {
@@ -107,7 +119,7 @@ final class ArticleParser {
       published: data['publish_time'],
       blocks: blocks,
       commentTarget: (oid: id, type: 12),
-      dynamicId: articleId(data['dyn_id_str']),
+      dynamicId: dynamicId,
       collection: _collectionRef(data['list'], fallbackId: data['list_id']),
     );
   }
@@ -218,8 +230,14 @@ final class ArticleParser {
     );
   }
 
+  ApiArticleBlock? _picture(Object? value) {
+    final photo = articleMap(value);
+    return _image(photo['url'], photo['width'], photo['height']);
+  }
+
   Iterable<ApiArticleBlock> _paragraphs(
     Object? value, {
+    required String? dynamicId,
     int depth = 0,
     bool quoted = false,
   }) sync* {
@@ -229,21 +247,18 @@ final class ArticleParser {
       final kind = int.tryParse('${paragraph['para_type']}');
       switch (kind) {
         case 2:
-          for (final row in _list(articleMap(paragraph['pic'])['pics'])) {
-            final photo = articleMap(row);
-            final image = _image(photo['url'], photo['width'], photo['height']);
-            if (image != null) yield image;
-          }
+          yield* _list(
+            articleMap(paragraph['pic'])['pics'],
+          ).map(_picture).nonNulls;
         case 3:
-          final photo = articleMap(articleMap(paragraph['line'])['pic']);
-          yield _image(photo['url'], photo['width'], photo['height']) ??
+          yield _picture(articleMap(paragraph['line'])['pic']) ??
               const ApiArticleBlock(ApiArticleBlockKind.divider);
         case 5:
           final list = articleMap(paragraph['list']);
           for (final row in _list(list['items'])) {
             final item = articleMap(row);
             final order = int.tryParse('${item['order']}');
-            final text = _nodes(item['nodes']);
+            final text = _nodes(item['nodes'], dynamicId);
             if (text.isNotEmpty) {
               yield _block(ApiArticleBlockKind.paragraph, [
                 ApiArticleText(order != null && order > 0 ? '$order. ' : '• '),
@@ -254,6 +269,7 @@ final class ArticleParser {
           for (final row in _list(list['children'])) {
             yield* _paragraphs(
               articleMap(row)['children'],
+              dynamicId: dynamicId,
               depth: depth + 1,
               quoted: quoted,
             );
@@ -296,6 +312,7 @@ final class ArticleParser {
           // New paragraph types may still carry readable text.nodes.
           final text = _nodes(
             articleMap(paragraph[kind == 8 ? 'heading' : 'text'])['nodes'],
+            dynamicId,
           );
           if (text.isNotEmpty) {
             yield _block(
@@ -310,6 +327,7 @@ final class ArticleParser {
           if (kind == 4) {
             yield* _paragraphs(
               articleMap(paragraph['blockquote'])['children'],
+              dynamicId: dynamicId,
               depth: depth + 1,
               quoted: true,
             );
@@ -318,12 +336,18 @@ final class ArticleParser {
     }
   }
 
-  List<ApiArticleText> _nodes(Object? value) => [
-    for (final row in _list(value)) ?_node(articleMap(row)),
+  List<ApiArticleText> _nodes(Object? value, String? dynamicId) => [
+    for (final row in _list(value)) ?_node(articleMap(row), dynamicId),
   ];
 
-  ApiArticleText? _node(Map<String, Object?> node) {
+  ApiArticleText? _node(Map<String, Object?> node, String? dynamicId) {
     final rich = articleMap(node['rich']);
+    if (rich['type'] == 'RICH_TEXT_NODE_TYPE_LOTTERY' && dynamicId != null) {
+      return ApiArticleText(
+        lotteryLabel(rich),
+        link: dynamicLotteryUrl(dynamicId),
+      );
+    }
     final word = articleMap(node['word']);
     final raw = rich.isNotEmpty ? rich : word;
     final content = _text(

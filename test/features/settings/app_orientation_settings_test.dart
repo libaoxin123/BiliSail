@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:bilisail/app/platform_defaults.dart';
 import 'package:bilisail/core/platform/window_service.dart';
 import 'package:bilisail/core/presentation/window_orientation_host.dart';
 import 'package:bilisail/core/storage/app_database.dart';
@@ -16,8 +17,190 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/memory_settings_repository.dart';
+import '../../support/settings_snapshot.dart';
 
 void main() {
+  test(
+    'fullscreen direction is independent and survives upgrade and reload',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final repository = SqliteSettingsRepository(database);
+      for (final invalid in [null, 1, true, 'invalid', <String>[]]) {
+        await database.writeSetting(
+          'preferences.v1',
+          jsonEncode({
+            'schemaVersion': 99,
+            'orientation': 'landscape',
+            'fullScreenDirection': ?invalid,
+          }),
+        );
+        final restored = await repository.load();
+        expect(restored.orientation, AppOrientationPreference.landscape);
+        expect(restored.fullScreenDirection, FullScreenDirection.automatic);
+      }
+      final container = ProviderContainer(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+      );
+      addTearDown(container.dispose);
+      await container.read(settingsControllerProvider.future);
+      final controller = container.read(settingsControllerProvider.notifier);
+      for (final direction in FullScreenDirection.values) {
+        await controller.setFullScreenDirection(direction);
+        await controller.setTheme(AppThemePreference.dark);
+        final saved = await repository.load();
+        expect(saved.fullScreenDirection, direction);
+        expect(saved.orientation, AppOrientationPreference.landscape);
+      }
+      await controller.resetToDefaults();
+      expect(
+        (await repository.load()).fullScreenDirection,
+        FullScreenDirection.automatic,
+      );
+    },
+  );
+
+  testWidgets(
+    'mobile fullscreen direction saves and rolls back on failure',
+    (tester) async {
+      final repository = MemorySettingsRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(
+            builder: AppNoticeHost.builder,
+            home: Scaffold(
+              body: SettingsScreen(category: SettingsCategory.playback),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final field = find.text('全屏方向');
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, '横屏'));
+      await tester.pumpAndSettle();
+      expect(
+        repository.value.fullScreenDirection,
+        FullScreenDirection.landscape,
+      );
+      repository.failWrites = true;
+      await tester.tap(field);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(ListTile, '按视频方向'));
+      await tester.pumpAndSettle();
+      expect(find.text('设置保存失败，请重试'), findsOneWidget);
+      expect(find.text('横屏'), findsOneWidget);
+      expect(
+        repository.value.fullScreenDirection,
+        FullScreenDirection.landscape,
+      );
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
+  test(
+    'Android TV defaults to landscape but keeps valid saved directions',
+    () async {
+      final database = AppDatabase(NativeDatabase.memory());
+      addTearDown(database.close);
+      final tv = SqliteSettingsRepository(
+        database,
+        defaultOrientation: orientationForPlatform(
+          TargetPlatform.android,
+          television: true,
+        ),
+      );
+      expect((await tv.load()).orientation, AppOrientationPreference.landscape);
+      for (final platform in TargetPlatform.values) {
+        expect(
+          orientationForPlatform(platform, television: false),
+          AppOrientationPreference.automatic,
+        );
+        if (platform != TargetPlatform.android) {
+          expect(
+            orientationForPlatform(platform, television: true),
+            AppOrientationPreference.automatic,
+          );
+        }
+      }
+      for (final value in [
+        null,
+        'broken',
+        'automatic',
+        'portrait',
+        'landscape',
+      ]) {
+        await database.writeSetting(
+          'preferences.v1',
+          jsonEncode({'schemaVersion': 75, 'orientation': ?value}),
+        );
+        expect((await tv.load()).orientation, switch (value) {
+          'automatic' => AppOrientationPreference.automatic,
+          'portrait' => AppOrientationPreference.portrait,
+          _ => AppOrientationPreference.landscape,
+        });
+      }
+      final container = ProviderContainer(
+        overrides: [
+          settingsRepositoryProvider.overrideWithValue(tv),
+          settingsDefaultsProvider.overrideWithValue(tv.defaults),
+        ],
+      );
+      addTearDown(container.dispose);
+      await container.read(settingsControllerProvider.future);
+      final settings = container.read(settingsControllerProvider.notifier);
+      await settings.setOrientation(AppOrientationPreference.portrait);
+      await settings.setAndroidInterfaceMode(AndroidInterfaceMode.standard);
+      expect((await tv.load()).orientation, AppOrientationPreference.portrait);
+      await settings.resetToDefaults();
+      expect((await tv.load()).orientation, AppOrientationPreference.landscape);
+    },
+  );
+
+  testWidgets(
+    'automatic on a 540 dp TV follows Android and respects fixed choices',
+    (tester) async {
+      final applied = <Object?>[];
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'SystemChrome.setPreferredOrientations') {
+          applied.add(call.arguments);
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+      final window = _MobileWindow();
+      const display = Size(960, 540);
+      await window.updateDisplaySize(
+        display,
+        compactPortrait: false,
+        orientation: AppOrientationPreference.landscape,
+      );
+      expect(applied.last, [
+        'DeviceOrientation.landscapeLeft',
+        'DeviceOrientation.landscapeRight',
+      ]);
+      await window.updateDisplaySize(display, compactPortrait: false);
+      expect(applied.last, isEmpty);
+      expect(window.keepsBrowsePortrait, isFalse);
+      await window.updateDisplaySize(
+        display,
+        compactPortrait: false,
+        orientation: AppOrientationPreference.portrait,
+      );
+      expect(applied.last, ['DeviceOrientation.portraitUp']);
+      await window.updateDisplaySize(display);
+      expect(window.keepsBrowsePortrait, isTrue);
+    },
+  );
+
   test(
     'orientation defaults, old snapshots and invalid values stay automatic',
     () async {
@@ -88,7 +271,7 @@ void main() {
       final snapshot = jsonDecode(
         (await database.readSetting('preferences.v1'))!,
       ) as Map<String, Object?>;
-      expect(snapshot['schemaVersion'], 57);
+      expect(snapshot['schemaVersion'], expectedSettingsSnapshotVersion);
       expect(snapshot['orientation'], 'landscape');
       await container
           .read(settingsControllerProvider.notifier)
@@ -156,6 +339,7 @@ void main() {
       final page = tester.state(find.byType(SettingsScreen));
       final container = ProviderScope.containerOf(tester.element(landscape));
       await tester.ensureVisible(landscape);
+      await tester.pumpAndSettle();
       await tester.tap(landscape);
       await tester.pumpAndSettle();
       expect(repository.value.orientation, AppOrientationPreference.landscape);
@@ -169,6 +353,7 @@ void main() {
       expect(tester.state(find.byType(SettingsScreen)), same(page));
       repository.failWrites = true;
       await tester.ensureVisible(portrait);
+      await tester.pumpAndSettle();
       await tester.tap(portrait);
       await tester.pumpAndSettle();
       expect(find.text('设置保存失败，请重试'), findsOneWidget);
@@ -226,6 +411,7 @@ void main() {
       ]) {
         final choice = find.widgetWithText(ChoiceChip, label).first;
         await tester.ensureVisible(choice);
+        await tester.pumpAndSettle();
         await tester.tap(choice);
         await tester.pumpAndSettle();
         expect(repository.value.orientation, orientation);

@@ -14,6 +14,7 @@ final class HomeChannelSwipe extends StatefulWidget {
     required this.channel,
     required this.onChanged,
     required this.pageBuilder,
+    this.pageConfiguration,
     this.animateSelection,
     this.channelGroups,
   });
@@ -21,6 +22,7 @@ final class HomeChannelSwipe extends StatefulWidget {
   final HomeChannel channel;
   final ValueChanged<HomeChannel> onChanged;
   final HomeChannelPageBuilder pageBuilder;
+  final Object? pageConfiguration;
   final TabSelectionAnimation<HomeChannel>? animateSelection;
   final List<List<HomeChannel>>? channelGroups;
 
@@ -32,40 +34,44 @@ final class _HomeChannelSwipeState extends State<HomeChannelSwipe> {
   final _selections = <HomeChannel, HomeChannel>{};
   final _progress = <HomeChannel, TabPagingProgress>{};
 
+  // Reordering a tab to the front must not replace the retained pager.
+  HomeChannel _groupId(List<HomeChannel> group) {
+    if (group.contains(HomeChannel.recommended)) return HomeChannel.recommended;
+    if (group.contains(HomeChannel.dynamic)) return HomeChannel.dynamic;
+    return group.first;
+  }
+
   @override
   Widget build(BuildContext context) {
     final selected = widget.channel == HomeChannel.ranking
         ? HomeChannel.popular
         : widget.channel;
     final groups = widget.channelGroups ?? [HomeChannel.primaryValues];
-    final selectedGroup = groups.firstWhere(
-      (group) => group.contains(selected),
+    final selectedGroup = _groupId(
+      groups.firstWhere((group) => group.contains(selected)),
     );
-    _selections[selectedGroup.first] = selected;
+    _selections[selectedGroup] = selected;
     final sharedProgress = TabPagingScope.maybeOf(context);
     return Stack(
       fit: StackFit.expand,
       children: [
-        for (final group in groups)
-          if (_selections[group.first] case final previous?)
+        for (final (id, group) in groups.map(
+          (group) => (_groupId(group), group),
+        ))
+          if (_selections[id] case final previous?)
             Offstage(
-              key: ValueKey(('home-channel-group', group.first)),
-              offstage: group.first != selectedGroup.first,
+              key: ValueKey(('home-channel-group', id)),
+              offstage: id != selectedGroup,
               child: _ChannelGroupActivity(
-                selected: group.first == selectedGroup.first,
+                selected: id == selectedGroup,
                 child: RetainedTabView<HomeChannel>(
                   tabs: group,
-                  value: group.contains(previous) ? previous : group.first,
-                  progress:
-                      group.first == selectedGroup.first &&
-                          sharedProgress != null
+                  value: group.contains(previous) ? previous : id,
+                  progress: id == selectedGroup && sharedProgress != null
                       ? sharedProgress
-                      : _progress.putIfAbsent(
-                          group.first,
-                          () => TabPagingProgress(0),
-                        ),
+                      : _progress.putIfAbsent(id, () => TabPagingProgress(0)),
                   onChanged: (channel) {
-                    if (group.first == selectedGroup.first &&
+                    if (id == selectedGroup &&
                         (context
                                 .getInheritedWidgetOfExactType<
                                   WorkspaceActivity
@@ -77,6 +83,7 @@ final class _HomeChannelSwipeState extends State<HomeChannelSwipe> {
                   },
                   animateSelection: widget.animateSelection,
                   pageBuilder: widget.pageBuilder,
+                  pageConfiguration: widget.pageConfiguration,
                   viewKey: const ValueKey('home-channel-swipe'),
                 ),
               ),
@@ -108,7 +115,11 @@ class _ChannelGroupActivity extends StatelessWidget {
     return WorkspaceActivity(
       active: active,
       previewing: visible && !active,
-      child: RetainedPageLayout(visible: visible, child: child),
+      // Offstage still allows focus on the idle pager's last selected tab.
+      child: ExcludeFocus(
+        excluding: !active,
+        child: RetainedPageLayout(visible: visible, child: child),
+      ),
     );
   }
 }

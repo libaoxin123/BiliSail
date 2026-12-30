@@ -5,6 +5,7 @@ import 'package:bilisail/domain/app_failure.dart';
 import 'package:bilisail/domain/page_result.dart';
 import 'package:bilisail/domain/recommendation_settings.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
+import 'package:bilisail/domain/responsive_layout_settings.dart';
 import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/feed/application/app_recommendation_identity.dart';
 import 'package:bilisail/features/feed/application/feed_controller.dart';
@@ -12,24 +13,29 @@ import 'package:bilisail/features/feed/domain/app_recommendation_identity_reposi
 import 'package:bilisail/features/feed/domain/feed_repository.dart';
 import 'package:bilisail/features/feed/domain/home_channel.dart';
 import 'package:bilisail/features/settings/application/settings_controller.dart';
-import 'package:bilisail/features/settings/domain/app_settings.dart';
-import 'package:bilisail/features/settings/domain/settings_repository.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../support/memory_settings_repository.dart';
 
 void main() {
   late ProviderContainer container;
   late _Feed feed;
+  late _Feed guest;
+  late MemorySettingsRepository preferences;
   late _Identity identity;
   late FeedController controller;
   setUp(() async {
     feed = _Feed();
+    guest = _Feed();
+    preferences = MemorySettingsRepository();
     identity = _Identity();
     container = ProviderContainer(
       overrides: [
         feedRepositoryProvider.overrideWithValue(feed),
+        guestFeedRepositoryProvider.overrideWithValue(guest),
         appRecommendationIdentityRepositoryProvider.overrideWithValue(identity),
-        settingsRepositoryProvider.overrideWithValue(_Settings()),
+        settingsRepositoryProvider.overrideWithValue(preferences),
       ],
     );
     await container.read(settingsControllerProvider.future);
@@ -40,11 +46,18 @@ void main() {
     container.dispose();
     await identity.events.close();
   });
-  Future<void> source(RecommendationSource value) async {
+  Future<void> source(
+    RecommendationSource value, {
+    int column = defaultAppRecommendationColumn,
+  }) async {
     await container
         .read(settingsControllerProvider.notifier)
         .setRecommendations(
-          RecommendationSettings(source: value, keepPrevious: true),
+          RecommendationSettings(
+            source: value,
+            appColumn: column,
+            keepPrevious: true,
+          ),
         );
     await container.pump();
   }
@@ -71,6 +84,74 @@ void main() {
       ?.value
       .map((item) => item.id.value)
       .toList();
+
+  test('failed guest opt-out cannot issue a signed-in request', () async {
+    final settings = container.read(settingsControllerProvider.notifier);
+    await settings.setRecommendations(
+      RecommendationSettings(homeAsGuest: true),
+    );
+    await container.pump();
+    expect(guest.calls, hasLength(1));
+    preferences.failWrites = true;
+    await expectLater(settings.resetToDefaults(), throwsStateError);
+    await container.pump();
+    expect(feed.calls, isEmpty);
+    expect(guest.calls.single.cancellation.isCancelled, isFalse);
+  });
+
+  for (final origin in RecommendationSource.values) {
+    test(
+      'guest mode replaces only the home query and discards stale ${origin.name} pages',
+      () async {
+        final settings = container.read(settingsControllerProvider.notifier);
+        final initial = RecommendationSettings(
+          source: origin,
+          keepPrevious: true,
+        );
+        await settings.setRecommendations(initial);
+        if (feed.calls.isEmpty) unawaited(controller.refresh());
+        complete('account', cursor: '345');
+        await container.pump();
+        final more = controller.loadMore();
+        final stale = feed.calls.last;
+        final other = initial.copyWith(
+          popularAsGuest: true,
+          featuredAsGuest: true,
+          liveAsGuest: true,
+        );
+        await settings.setRecommendations(other);
+        await container.pump();
+        expect(stale.cancellation.isCancelled, isFalse);
+        expect(guest.calls, isEmpty);
+        await settings.setRecommendations(other.copyWith(homeAsGuest: true));
+        await container.pump();
+        expect(stale.cancellation.isCancelled, isTrue);
+        expect(ids(), isNull);
+        expect(guest.calls.single.source, origin.name);
+        expect(guest.calls.single.page, 1);
+        if (origin == RecommendationSource.app) {
+          expect(guest.appRequests.single.cursor, '0');
+          expect(
+            guest.appRequests.single.reason,
+            AppRecommendationLoadReason.identityChanged,
+          );
+        }
+        guest.calls.single.result.complete(
+          const PageResult(items: [], hasMore: false),
+        );
+        complete('late');
+        await more;
+        await container.pump();
+        expect(ids(), isEmpty);
+        await settings.setRecommendations(other);
+        await container.pump();
+        expect(feed.calls.last.page, 1);
+        complete('restored');
+        await container.pump();
+        expect(ids(), ['restored']);
+      },
+    );
+  }
 
   test('flush and server anchor survive pagination, failed refresh and retry together', () async {
     await source(RecommendationSource.app);
@@ -198,16 +279,139 @@ void main() {
       expect(ids(), ['new-device']);
     },
   );
-}
 
-final class _Settings implements SettingsRepository {
-  AppSettings value = const AppSettings.defaults();
-  @override
-  Future<AppSettings> load() async => value;
-  @override
-  Future<void> save(AppSettings settings) async {
-    value = settings;
-  }
+  test(
+    'changing App columns discards pending pages and restarts pagination',
+    () async {
+      await source(RecommendationSource.app);
+      expect(feed.appRequests.last.column, 4);
+      complete('dual', cursor: '123');
+      await container.pump();
+
+      final load = controller.loadMore();
+      final oldPage = feed.calls.last;
+      expect(feed.appRequests.last.cursor, '123');
+      expect(feed.appRequests.last.column, 4);
+
+      await source(RecommendationSource.app, column: 3);
+      expect(oldPage.cancellation.isCancelled, isTrue);
+      expect(feed.appRequests.last.column, 3);
+      expect(feed.appRequests.last.reason, AppRecommendationLoadReason.initial);
+      expect(feed.appRequests.last.cursor, '0');
+      complete('single', cursor: '456');
+      await container.pump();
+      oldPage.result.complete(
+        const PageResult(
+          items: [
+            VideoSummary(
+              id: VideoId('stale'),
+              title: 'stale',
+              coverUrl: '',
+              author: '',
+              duration: Duration.zero,
+            ),
+          ],
+          hasMore: false,
+          nextCursor: '789',
+        ),
+      );
+      await load;
+      expect(ids(), ['single']);
+
+      final next = controller.loadMore();
+      expect(feed.appRequests.last.column, 3);
+      expect(feed.appRequests.last.cursor, '456');
+      complete('single-next');
+      await next;
+      expect(ids(), ['single', 'single-next']);
+    },
+  );
+
+  test(
+    'changing App columns preserves Web and visible popular pages',
+    () async {
+      final web = controller.refresh();
+      complete('web');
+      await web;
+      await source(RecommendationSource.web, column: 1);
+      expect(feed.calls, hasLength(1));
+      expect(ids(), ['web']);
+
+      await source(RecommendationSource.app, column: 1);
+      complete('app-single', cursor: '123');
+      await container.pump();
+      final popular = controller.selectPopular();
+      complete('popular');
+      await popular;
+      final count = feed.calls.length;
+
+      await source(RecommendationSource.app, column: 4);
+      expect(feed.calls, hasLength(count));
+      expect(ids(), ['popular']);
+      final back = controller.selectRecommended();
+      expect(feed.appRequests.last.column, 4);
+      expect(feed.appRequests.last.cursor, '0');
+      complete('app-dual');
+      await back;
+      expect(ids(), ['app-dual']);
+    },
+  );
+
+  test(
+    'cover ratio changes preserve the App feed, in-flight load and cursor',
+    () async {
+      final settings = container.read(settingsControllerProvider.notifier);
+      final first = controller.refresh();
+      complete('web');
+      await first;
+      await settings.setCardCoverRatio(
+        CardCoverGroup.home,
+        CardCoverRatio.standard,
+      );
+      await container.pump();
+      expect(feed.calls, hasLength(1));
+
+      await source(RecommendationSource.app);
+      complete('standard', cursor: '123');
+      await container.pump();
+      final more = controller.loadMore();
+      final pending = feed.calls.last;
+      expect(feed.appRequests.last.cursor, '123');
+
+      final requests = feed.calls.length;
+      await settings.setCardCoverRatio(
+        CardCoverGroup.videoDynamic,
+        CardCoverRatio.standard,
+      );
+      await settings.setCardCoverRatio(
+        CardCoverGroup.mine,
+        CardCoverRatio.standard,
+      );
+      await container.pump();
+      expect(pending.cancellation.isCancelled, isFalse);
+      expect(feed.calls, hasLength(requests));
+
+      await settings.setCardCoverRatio(
+        CardCoverGroup.home,
+        CardCoverRatio.widescreen,
+      );
+      await container.pump();
+      expect(pending.cancellation.isCancelled, isFalse);
+      expect(feed.calls, hasLength(requests));
+      expect(ids(), ['standard']);
+      complete('second', cursor: '200');
+      await more;
+      expect(ids(), ['standard', 'second']);
+      final next = controller.loadMore();
+      expect(feed.appRequests.last.cursor, '123');
+      expect(
+        feed.appRequests.last.reason,
+        AppRecommendationLoadReason.loadMore,
+      );
+      complete('third');
+      await next;
+    },
+  );
 }
 
 final class _Feed

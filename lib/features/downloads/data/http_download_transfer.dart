@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import '../../../domain/app_failure.dart';
+import '../../../domain/media_cdn.dart';
 import '../../../domain/request_cancellation.dart';
 import '../domain/download_models.dart';
 
@@ -18,7 +19,11 @@ final class HttpDownloadTransfer {
     required Map<String, String> headers,
     required RequestCancellation cancellation,
     required void Function(DownloadTrackProgress) onProgress,
+    // Optional fast path: reuse the response metadata and report only the
+    // latest byte count. Resets and retry checkpoints still use onProgress.
+    void Function(DownloadTrackProgress metadata, int bytes)? onChunk,
     DateTime? deadline,
+    void Function(bool)? onOrdinaryFallback,
   }) async {
     if (source.urls.isEmpty) {
       throw const AppFailure(AppFailureKind.protocol, '没有可用的媒体下载地址');
@@ -35,7 +40,8 @@ final class HttpDownloadTransfer {
     Object? lastError;
     final system = background;
     var handOff = system?.inBackground ?? false;
-    for (var attempt = 0; attempt < 6; attempt++) {
+    const maxAttempts = 6;
+    for (var attempt = 0; attempt < maxAttempts; attempt++) {
       if (cancellation.isCancelled) throw _cancelled();
       if (deadline != null && DateTime.now().isAfter(deadline)) {
         throw const AppFailure(AppFailureKind.timeout, '下载超过时间限制');
@@ -45,7 +51,16 @@ final class HttpDownloadTransfer {
         progress = _fresh(source, previous.fileName);
         onProgress(progress);
       }
-      final url = source.urls[attempt % source.urls.length];
+      // Reserve one of the existing attempts for the original signed URL.
+      final directed = source.directedUrlCount;
+      final index =
+          attempt == maxAttempts - 1 &&
+              directed >= maxAttempts &&
+              directed < source.urls.length
+          ? directed
+          : attempt % source.urls.length;
+      final url = source.urls[index];
+      onOrdinaryFallback?.call(directed > 0 && index >= directed);
       final requestHeaders = {
         for (final entry in headers.entries)
           if (const {'referer', 'user-agent'}.contains(entry.key.toLowerCase()))
@@ -92,6 +107,17 @@ final class HttpDownloadTransfer {
         }
         final status = response.status;
         if (status == HttpStatus.forbidden || status == HttpStatus.gone) {
+          // A proxy can reject a still-valid object. Refreshing playurl
+          // immediately would just regenerate the same rejected candidate.
+          if (index < directed &&
+              index + 1 < source.urls.length &&
+              attempt + 1 < maxAttempts) {
+            final expiry = mediaCdnDeadline(url);
+            if (expiry == null ||
+                expiry > DateTime.now().millisecondsSinceEpoch ~/ 1000 + 60) {
+              continue;
+            }
+          }
           throw AppFailure(AppFailureKind.permission, '媒体地址已失效（HTTP $status）');
         }
         if (status == HttpStatus.requestedRangeNotSatisfiable) {
@@ -151,6 +177,7 @@ final class HttpDownloadTransfer {
           fileName: previous.fileName,
           codec: source.codec,
           bandwidth: source.bandwidth,
+          audioQuality: source.audioQuality,
           bytes: bytes,
           totalBytes: total,
           etag: etag,
@@ -170,6 +197,7 @@ final class HttpDownloadTransfer {
           mode: progress.bytes > 0 ? FileMode.append : FileMode.write,
         );
         var bytes = progress.bytes;
+        final start = bytes;
         await for (final chunk in response.body.timeout(
           const Duration(seconds: 20),
         )) {
@@ -182,9 +210,15 @@ final class HttpDownloadTransfer {
             throw const AppFailure(AppFailureKind.protocol, '媒体响应超过声明长度');
           }
           await handle.writeFrom(chunk);
-          progress = received(bytes);
-          onProgress(progress);
+          if (onChunk == null) {
+            progress = received(bytes);
+            onProgress(progress);
+          } else {
+            if (progress.bytes == start) progress = received(bytes);
+            onChunk(progress, bytes);
+          }
         }
+        if (bytes != progress.bytes) progress = received(bytes);
         await handle.flush();
         await handle.close();
         handle = null;
@@ -238,6 +272,7 @@ final class HttpDownloadTransfer {
           fileName: progress.fileName,
           codec: progress.codec,
           bandwidth: progress.bandwidth,
+          audioQuality: progress.audioQuality,
           bytes: length,
           totalBytes: progress.totalBytes,
           etag: progress.etag,
@@ -276,6 +311,7 @@ final class HttpDownloadTransfer {
     fileName: name,
     codec: source.codec,
     bandwidth: source.bandwidth,
+    audioQuality: source.audioQuality,
   );
 
   static Future<void> _discard(File file) async {

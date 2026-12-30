@@ -9,17 +9,24 @@ import '../domain/content_playback.dart';
 import 'live_stream_picker.dart';
 import 'playback_snapshot_builder.dart';
 import 'player_control_labels.dart';
+import 'player_bounds_builder.dart';
 import 'listening_sleep_timer_button.dart';
 
 class PlayerMoreDialog extends StatelessWidget {
   const PlayerMoreDialog({
     super.key,
     required this.session,
+    required this.showInfo,
     required this.playerBounds,
     required this.onSettings,
+    this.onCapture,
+    this.miniPlayerSettings,
   });
 
+  final Widget? miniPlayerSettings;
   final PlaybackSession session;
+  final VoidCallback? onCapture;
+  final bool showInfo;
   final ValueGetter<Rect?> playerBounds;
   final Future<void> Function(int) onSettings;
 
@@ -106,7 +113,25 @@ class PlayerMoreDialog extends StatelessWidget {
         ],
       );
     }
-    return _BelowVideoArea(playerBounds: playerBounds, child: dialog);
+    if (!showInfo) return SafeArea(child: dialog);
+    return PlayerBoundsBuilder(
+      playerBounds: playerBounds,
+      builder: (context, bounds) {
+        final media = MediaQuery.of(context);
+        return CustomSingleChildLayout(
+          delegate: _BelowVideoLayout(
+            playerBounds: bounds,
+            padding: media.viewPadding,
+            keyboardBottom: media.viewInsets.bottom,
+          ),
+          child: MediaQuery.removeViewInsets(
+            context: context,
+            removeBottom: true,
+            child: dialog,
+          ),
+        );
+      },
+    );
   }
 
   List<Widget> _tools(BuildContext context, PlaybackSnapshot snapshot) {
@@ -126,6 +151,8 @@ class PlayerMoreDialog extends StatelessWidget {
     );
 
     return [
+      if (onCapture case final capture?)
+        action('截取当前画面', Icons.photo_camera_outlined, () => leave(capture)),
       if (!session.isLive)
         ListeningSleepTimerButton(
           session: session,
@@ -264,6 +291,7 @@ class PlayerMoreDialog extends StatelessWidget {
         ),
       ),
       const Divider(),
+      ?miniPlayerSettings,
       action('播放配置', Icons.settings_outlined, () => unawaited(onSettings(0))),
       action('弹幕配置', Icons.tune, () => unawaited(onSettings(1))),
       if (!session.isLive)
@@ -273,64 +301,6 @@ class PlayerMoreDialog extends StatelessWidget {
         action('空降助手', Icons.fast_forward, () => unawaited(onSettings(3))),
     ];
   }
-}
-
-class _BelowVideoArea extends StatefulWidget {
-  const _BelowVideoArea({required this.playerBounds, required this.child});
-
-  final ValueGetter<Rect?> playerBounds;
-  final Widget child;
-
-  @override
-  State<_BelowVideoArea> createState() => _BelowVideoAreaState();
-}
-
-class _BelowVideoAreaState extends State<_BelowVideoArea> {
-  Rect? _playerBounds;
-  (Size, EdgeInsets, EdgeInsets)? _measuredMetrics;
-  bool _measurementPending = false;
-
-  @override
-  Widget build(BuildContext context) => LayoutBuilder(
-    builder: (context, constraints) {
-      final media = MediaQuery.of(context);
-      final metrics = (
-        constraints.biggest,
-        media.viewPadding,
-        media.viewInsets,
-      );
-      if (!_measurementPending) {
-        _measurementPending = true;
-        // Global transforms can read ancestor sizes; measure after layout,
-        // outside another render object's layout pass.
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          _measurementPending = false;
-          if (!mounted) return;
-          final bounds = widget.playerBounds();
-          if (_playerBounds != bounds || _measuredMetrics != metrics) {
-            setState(() {
-              _playerBounds = bounds;
-              _measuredMetrics = metrics;
-            });
-          }
-        });
-      }
-      return CustomSingleChildLayout(
-        delegate: _BelowVideoLayout(
-          // Hide the sheet for the measurement frame after a resize instead
-          // of briefly covering video with the previous window's geometry.
-          playerBounds: _measuredMetrics == metrics ? _playerBounds : null,
-          padding: media.viewPadding,
-          keyboardBottom: media.viewInsets.bottom,
-        ),
-        child: MediaQuery.removeViewInsets(
-          context: context,
-          removeBottom: true,
-          child: widget.child,
-        ),
-      );
-    },
-  );
 }
 
 class _BelowVideoLayout extends SingleChildLayoutDelegate {

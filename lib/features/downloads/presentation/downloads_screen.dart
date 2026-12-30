@@ -1,56 +1,32 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
-import '../../../shared/ui/app_dialog.dart';
+import 'package:path/path.dart' as p;
+
+import '../../../core/presentation/television_scope.dart';
 import '../../../core/presentation/workspace_activity.dart';
-import '../../../shared/ui/scroll_collapsing_header.dart';
 import '../../../domain/app_failure.dart';
-import '../../../domain/video_codec.dart';
+import '../../../shared/ui/app_transitions.dart';
 import '../../../shared/ui/app_cover_image.dart';
+import '../../../shared/ui/app_dialog.dart';
 import '../../../shared/ui/page_tab_style.dart';
+import '../../../shared/ui/page_toolbar.dart';
 import '../../../shared/ui/paging_tab_strip.dart';
-import '../../../shared/ui/sliver_cached_extent_list.dart';
+import '../../../shared/ui/scroll_collapsing_header.dart';
 import '../../../shared/ui/smooth_scroll_behavior.dart';
 import '../../../shared/ui/state_view.dart';
+import '../../../shared/ui/television_text_field.dart';
 import '../application/download_controller.dart';
 import '../domain/download_models.dart';
+import '../domain/offline_library.dart';
+import 'completed_downloads.dart';
 import 'download_destination_dialog.dart';
+import 'download_labels.dart';
+import 'download_list_view.dart';
 import 'download_local_cover.dart';
-
-String downloadByteText(int bytes) {
-  if (bytes < 1024) return '$bytes B';
-  var value = bytes.toDouble();
-  for (final unit in ['KB', 'MB', 'GB', 'TB']) {
-    value /= 1024;
-    if (value < 1024 || unit == 'TB') {
-      return '${value.toStringAsFixed(value < 10 ? 1 : 0)} $unit';
-    }
-  }
-  return '$bytes B';
-}
-
-String downloadQualityText(int quality) => switch (quality) {
-  127 => '8K',
-  126 => '杜比视界',
-  125 => 'HDR',
-  120 => '4K',
-  116 => '1080P 60帧',
-  112 => '1080P+',
-  80 => '1080P',
-  74 => '720P 60帧',
-  64 => '720P',
-  32 => '480P',
-  16 => '360P',
-  _ => '画质 $quality',
-};
-
-String downloadCodecText(VideoCodecPreference codec) => switch (codec) {
-  VideoCodecPreference.h264 => 'H.264',
-  VideoCodecPreference.hevc => 'HEVC',
-  VideoCodecPreference.av1 => 'AV1',
-  VideoCodecPreference.dolbyVision => '杜比视界',
-};
 
 final class DownloadsScreen extends StatelessWidget {
   const DownloadsScreen({
@@ -84,8 +60,12 @@ final class _DownloadsContent extends ConsumerStatefulWidget {
   ConsumerState<_DownloadsContent> createState() => _DownloadsScreenState();
 }
 
+typedef _DownloadRow = ({String id, OfflineGroup? folder});
+
 final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
   final _searchController = TextEditingController();
+  final _returnAnchor = FocusNode(canRequestFocus: false);
+  int? _folderIndex;
   final _scrollController = HeaderScrollController();
   final _coverLoader = DownloadCoverLoader();
   bool _completed = false;
@@ -96,31 +76,45 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
   bool _shownCompleted = false;
   DownloadCategory _shownCategory = DownloadCategory.all;
   String _shownQuery = '';
-  List<DownloadTaskEntry> _shown = const [];
+  (String, String)? _openFolder;
+  OfflineLibrary? _shownLibrary;
+  List<_DownloadRow> _shown = const [];
   Map<String, int> _shownIndices = const {};
 
-  List<DownloadTaskEntry> _shownEntries(DownloadQueueStructure structure) {
+  List<_DownloadRow> _shownEntries(
+    DownloadQueueStructure structure,
+    OfflineLibrary? library,
+  ) {
     if (identical(_shownStructure, structure) &&
+        identical(_shownLibrary, library) &&
         _shownCompleted == _completed &&
         _shownCategory == _category &&
         _shownQuery == _normalizedQuery) {
       return _shown;
     }
     _shownStructure = structure;
+    _shownLibrary = library;
     _shownCompleted = _completed;
     _shownCategory = _category;
     _shownQuery = _normalizedQuery;
     final group = _completed ? structure.completed : structure.queued;
     final filterCategory = _completed && _category != DownloadCategory.all;
-    _shown = _normalizedQuery.isEmpty && !filterCategory
-        ? group
-        : group
-              .where(
-                (entry) =>
-                    (!filterCategory || entry.category == _category) &&
-                    entry.searchText.contains(_normalizedQuery),
-              )
-              .toList(growable: false);
+    final rows = <_DownloadRow>[];
+    final seen = <String>{};
+    for (final entry in group) {
+      if (filterCategory && entry.category != _category) continue;
+      final work = library?.find(entry.id)?.group;
+      final folder = work != null && work.showFolder ? work : null;
+      if (folder != null && seen.contains(folder.id)) continue;
+      if (_normalizedQuery.isNotEmpty &&
+          !entry.searchText.contains(_normalizedQuery) &&
+          !(folder?.title.toLowerCase().contains(_normalizedQuery) ?? false)) {
+        continue;
+      }
+      if (folder != null) seen.add(folder.id);
+      rows.add((id: folder?.id ?? entry.id, folder: folder));
+    }
+    _shown = rows;
     _shownIndices = {
       for (var index = 0; index < _shown.length; index++)
         _shown[index].id: index + 3,
@@ -131,8 +125,17 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
   DownloadTask? _task(String id) =>
       ref.read(downloadQueueIndexProvider).tasksById[id];
 
+  void _filter(String text) {
+    if (_query == text) return;
+    setState(() {
+      _query = text;
+      _normalizedQuery = text.trim().toLowerCase();
+    });
+  }
+
   @override
   void dispose() {
+    _returnAnchor.dispose();
     _coverLoader.dispose();
     _searchController.dispose();
     _scrollController.dispose();
@@ -153,11 +156,18 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _remove(DownloadTask task) async {
+    final source = ref.read(downloadSourceRepositoryProvider);
+    final epoch = source.sessionEpoch;
     final deleteFiles = await showAppDialog<bool>(
       context: context,
       builder: (_) => _DeleteTaskDialog(task: task),
     );
-    if (deleteFiles == null || !mounted) return;
+    if (deleteFiles == null ||
+        !mounted ||
+        _task(task.id)?.scope != task.scope ||
+        ref.read(downloadSourceRepositoryProvider).sessionEpoch != epoch) {
+      return;
+    }
     await _run(
       () => ref
           .read(downloadControllerProvider.notifier)
@@ -165,23 +175,100 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
     );
   }
 
+  Widget _fileCard(
+    DownloadTask task,
+    String title,
+    double cardWidth, {
+    String? subtitle,
+  }) {
+    final screen = widget.screen;
+    final id = task.id;
+    return CompletedDownloadCard(
+      task: task,
+      title: title,
+      subtitle: subtitle,
+      cardWidth: cardWidth,
+      coverLoader: _coverLoader,
+      coverProvider: screen.coverProvider,
+      onPlay: screen.onPlay == null
+          ? null
+          : () {
+              final current = _task(id);
+              if (current != null) screen.onPlay?.call(current);
+            },
+      onOpenDirectory: screen.onOpenDirectory == null
+          ? null
+          : () => _run(() async {
+              final current = _task(id);
+              if (current != null) {
+                await screen.onOpenDirectory?.call(current.directory);
+              }
+            }),
+      onRemove: () {
+        final current = _task(id);
+        if (current != null) _remove(current);
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final screen = widget.screen;
+    final tv = TelevisionScope.active(context);
+    final source = tv ? ref.watch(downloadSourceRepositoryProvider) : null;
+    final epoch = source?.sessionEpoch;
     _scrollController.configure(
       context,
       active: WorkspaceActivity.isActive(context),
     );
-    final (initialized, failure) = ref.watch(
+    final (initialized, failure, ordinaryFallback) = ref.watch(
       downloadControllerProvider.select(
-        (state) => (state.initialized, state.failure),
+        (state) =>
+            (state.initialized, state.failure, state.hasOrdinaryFallback),
       ),
     );
     final structure = ref.watch(
       downloadQueueIndexProvider.select((index) => index.structure),
     );
     final controller = ref.read(downloadControllerProvider.notifier);
-    final shown = _shownEntries(structure);
+    // The repository exposes only the current account's queue.
+    final scope = structure.completed.firstOrNull?.scope;
+    final library = _completed && scope != null
+        ? ref.watch(offlineLibraryProvider(scope))
+        : null;
+    if (_openFolder != null) {
+      final folder = library?.groups
+          .where(
+            (group) => (scope, group.id) == _openFolder && group.showFolder,
+          )
+          .firstOrNull;
+      if (folder != null && library != null) {
+        return DownloadGroupDetails(
+          group: folder,
+          library: library,
+          fileBuilder: _fileCard,
+          onBack: () => setState(() => _openFolder = null),
+        );
+      }
+      // Removed, regrouped or no longer visible after an account switch.
+      _openFolder = null;
+    }
+    final shown = _shownEntries(structure, library);
+    final restore = tv && shown.isNotEmpty
+        ? _folderIndex?.clamp(0, shown.length - 1)
+        : null;
+    _folderIndex = null;
+    if (restore != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted ||
+            _openFolder != null ||
+            !WorkspaceActivity.isActive(context) ||
+            ModalRoute.isCurrentOf(context) == false) {
+          return;
+        }
+        _returnAnchor.traversalDescendants.firstOrNull?.requestFocus();
+      });
+    }
     final activeCount = structure.activeCount;
     final resumableCount = structure.resumableCount;
 
@@ -192,8 +279,13 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
       children: [
         LayoutBuilder(
           builder: (context, constraints) {
-            final actionsInHeading =
-                screen.showHeading && constraints.maxWidth >= 600;
+            // The TV rail already identifies Downloads. Keep search left of
+            // refresh/settings and the destructive actions on the far right.
+            final standalone = screen.showHeading && !tv;
+            final integrated =
+                standalone && PageToolbarLeading.integratedOf(context);
+            final showHeading = standalone && !integrated;
+            final actionsInHeading = showHeading && constraints.maxWidth >= 600;
             final actions = [
               IconButton(
                 tooltip: '刷新下载',
@@ -214,10 +306,51 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                 icon: const Icon(Icons.settings_outlined),
               ),
             ];
+            final tabs = ContentTransition.arrival(
+              part: ArrivalPart.header,
+              child: ScrollConfiguration(
+                behavior: const SmoothScrollBehavior(
+                  horizontalMouseWheel: true,
+                ),
+                child: SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: PagingTabStrip<bool>(
+                    tabs: const [false, true],
+                    value: _completed,
+                    onSelected: (value) => setState(() => _completed = value),
+                    filledSelection: integrated,
+                    spacing: integrated ? 1 : 3,
+                    unselectedColor: integrated
+                        ? theme.colorScheme.onSurfaceVariant
+                        : null,
+                    buttonStyle: integrated
+                        ? PageTabStyle.integratedButtonStyle(context)
+                        : PageTabStyle.buttonStyle(context),
+                    labelBuilder: (context, completedTab) => Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        PageTabStyle.label(
+                          completedTab ? '已完成' : '队列',
+                          icon: completedTab
+                              ? Icons.download_done_rounded
+                              : Icons.downloading_rounded,
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          '${completedTab ? structure.completed.length : structure.queued.length}',
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            );
             return Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                if (screen.showHeading)
+                if (showHeading)
                   Padding(
                     padding: const EdgeInsets.fromLTRB(20, 12, 12, 4),
                     child: Row(
@@ -230,43 +363,42 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                     ),
                   ),
                 SizedBox(
-                  height: PageTabStyle.barHeight,
+                  height: integrated
+                      ? PageTabStyle.integratedBarHeight
+                      : PageTabStyle.barHeight,
                   child: Row(
                     children: [
                       Expanded(
-                        child: ScrollConfiguration(
-                          behavior: const SmoothScrollBehavior(
-                            horizontalMouseWheel: true,
+                        child: integrated
+                            ? CustomSingleChildLayout(
+                                delegate: ToolbarLayout.tabs(
+                                  context,
+                                  constraints.maxWidth,
+                                ),
+                                child: tabs,
+                              )
+                            : tabs,
+                      ),
+                      if (tv) ...[
+                        ConstrainedBox(
+                          constraints: BoxConstraints(
+                            maxWidth: constraints.maxWidth < 460 ? 48 : 140,
                           ),
-                          child: SingleChildScrollView(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 10),
-                            child: PagingTabStrip<bool>(
-                              tabs: const [false, true],
-                              value: _completed,
-                              onSelected: (value) =>
-                                  setState(() => _completed = value),
-                              buttonStyle: PageTabStyle.buttonStyle(context),
-                              labelBuilder: (context, completedTab) => Row(
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  PageTabStyle.label(
-                                    completedTab ? '已完成' : '队列',
-                                    icon: completedTab
-                                        ? Icons.download_done_rounded
-                                        : Icons.downloading_rounded,
-                                  ),
-                                  const SizedBox(width: 6),
-                                  Text(
-                                    '${completedTab ? structure.completed.length : structure.queued.length}',
-                                    style: const TextStyle(fontSize: 12),
-                                  ),
-                                ],
-                              ),
-                            ),
+                          child: TelevisionTextField(
+                            controller: _searchController,
+                            label: _completed ? '搜索合集、标题或分集' : '搜索标题或分集',
+                            autofocus: restore == null,
+                            onSearch: _filter,
+                            stillCurrent: () =>
+                                mounted &&
+                                ref
+                                        .read(downloadSourceRepositoryProvider)
+                                        .sessionEpoch ==
+                                    epoch,
                           ),
                         ),
-                      ),
+                        const SizedBox(width: 12),
+                      ],
                       if (!actionsInHeading) ...[
                         ...actions,
                         const SizedBox(width: 12),
@@ -279,31 +411,36 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
           },
         ),
         const Divider(height: 1),
-        if (_completed)
-          SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: PagingTabStrip<DownloadCategory>(
-              tabs: DownloadCategory.values,
-              value: _category,
-              buttonStyle: PageTabStyle.buttonStyle(context, fontSize: 14),
-              onSelected: (category) => setState(() => _category = category),
-              labelBuilder: (_, category) => Text(category.label),
-            ),
-          ),
+        AppReveal(
+          child: !_completed
+              ? null
+              : SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: PagingTabStrip<DownloadCategory>(
+                    tabs: DownloadCategory.values,
+                    value: _category,
+                    buttonStyle: PageTabStyle.buttonStyle(
+                      context,
+                      fontSize: 14,
+                    ),
+                    onSelected: (category) =>
+                        setState(() => _category = category),
+                    labelBuilder: (_, category) => Text(category.label),
+                  ),
+                ),
+        ),
         Expanded(
           child: LayoutBuilder(
             builder: (context, constraints) {
-              const padding = EdgeInsets.fromLTRB(20, 16, 20, 72);
-              final cardWidth =
-                  constraints.maxWidth -
-                  padding.horizontal -
-                  _DownloadTaskCard.padding.horizontal;
+              final cardWidth = DownloadListView.cardWidth(
+                constraints.maxWidth,
+              );
               final textScale = MediaQuery.textScalerOf(context).scale(14) / 14;
-              return _DownloadListView(
+              return DownloadListView(
+                key: const PageStorageKey('download-overview'),
                 reuseExtents: _completed,
                 controller: _scrollController,
-                padding: padding,
                 itemCount: shown.length + 3,
                 findChildIndexCallback: (key) => switch (key) {
                   ValueKey<int>(:final value) => value,
@@ -319,13 +456,13 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                           constraints: const BoxConstraints(maxWidth: 360),
                           child: TextField(
                             controller: _searchController,
-                            onChanged: (text) => setState(() {
-                              _query = text;
-                              _normalizedQuery = text.trim().toLowerCase();
-                            }),
-                            decoration: const InputDecoration(
-                              prefixIcon: Icon(Icons.search_rounded, size: 20),
-                              hintText: '搜索标题或分集',
+                            onChanged: _filter,
+                            decoration: InputDecoration(
+                              prefixIcon: const Icon(
+                                Icons.search_rounded,
+                                size: 20,
+                              ),
+                              hintText: _completed ? '搜索合集、标题或分集' : '搜索标题或分集',
                             ),
                           ),
                         );
@@ -352,6 +489,9 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                             ),
                           ],
                         );
+                        if (tv) {
+                          return _completed ? const SizedBox.shrink() : actions;
+                        }
                         final textScale =
                             MediaQuery.textScalerOf(context).scale(14) / 14;
                         if (_completed) {
@@ -395,6 +535,8 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                     return Column(
                       key: const ValueKey(2),
                       children: [
+                        if (!_completed && ordinaryFallback)
+                          const Text('部分下载已切回普通线路，可能消耗通用流量'),
                         if (!initialized)
                           const SizedBox(
                             height: 260,
@@ -425,13 +567,63 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                       ],
                     );
                   }
-                  final id = shown[index - 3].id;
-                  return Padding(
+                  final row = shown[index - 3];
+                  final id = row.id;
+                  Widget padded(Widget child) => Padding(
                     key: ValueKey(id),
                     padding: const EdgeInsets.only(bottom: 12),
-                    child: _DownloadTaskRow(
+                    child: tv
+                        ? Focus(
+                            canRequestFocus: false,
+                            focusNode: index - 3 == restore
+                                ? _returnAnchor
+                                : null,
+                            child: child,
+                          )
+                        : child,
+                  );
+                  if (row.folder case final folder? when library != null) {
+                    return padded(
+                      DownloadGroupCard(
+                        group: folder,
+                        narrow: cardWidth < 480,
+                        library: library,
+                        coverLoader: _coverLoader,
+                        coverProvider: screen.coverProvider,
+                        onOpen: () {
+                          if (tv) _folderIndex = index - 3;
+                          FocusScope.of(context).unfocus();
+                          setState(
+                            () => _openFolder = (
+                              folder.entries.first.task.scope,
+                              folder.id,
+                            ),
+                          );
+                        },
+                      ),
+                    );
+                  }
+                  if (library != null) {
+                    final task = _task(id);
+                    if (task == null) return const SizedBox.shrink();
+                    final item = task.item;
+                    final group = library.find(id)?.group;
+                    final subtitle =
+                        group != null && library.isMultipart(group, item)
+                        ? downloadPartLabel(item)
+                        : item.part.title;
+                    return padded(
+                      _fileCard(
+                        task,
+                        item.video.title,
+                        cardWidth,
+                        subtitle: subtitle,
+                      ),
+                    );
+                  }
+                  return padded(
+                    _DownloadTaskRow(
                       id: id,
-                      coverLoader: _coverLoader,
                       narrow: cardWidth < 480,
                       inlineActions: cardWidth >= 640 * textScale,
                       onPause: () => _run(() => controller.pause(id)),
@@ -440,23 +632,6 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
                         final task = _task(id);
                         if (task != null) _remove(task);
                       },
-                      onPlay: screen.onPlay == null
-                          ? null
-                          : () {
-                              final task = _task(id);
-                              if (task != null) screen.onPlay?.call(task);
-                            },
-                      onOpenDirectory: screen.onOpenDirectory == null
-                          ? null
-                          : () => _run(() async {
-                              final task = _task(id);
-                              if (task != null) {
-                                await screen.onOpenDirectory?.call(
-                                  task.directory,
-                                );
-                              }
-                            }),
-                      coverProvider: screen.coverProvider,
                     ),
                   );
                 },
@@ -467,26 +642,6 @@ final class _DownloadsScreenState extends ConsumerState<_DownloadsContent> {
       ],
     );
   }
-}
-
-final class _DownloadListView extends ListView {
-  _DownloadListView({
-    required this.reuseExtents,
-    required super.controller,
-    required super.padding,
-    required super.itemCount,
-    required super.findChildIndexCallback,
-    required super.itemBuilder,
-  }) : super.builder();
-
-  // Progress and speed can change an offscreen queue row's natural height.
-  final bool reuseExtents;
-
-  @override
-  Widget buildChildLayout(BuildContext context) => SliverCachedExtentList(
-    delegate: childrenDelegate,
-    cacheExtents: reuseExtents,
-  );
 }
 
 final class _DownloadTransferredLabel extends ConsumerWidget {
@@ -510,23 +665,16 @@ final class _DownloadTransferredLabel extends ConsumerWidget {
 final class _DownloadTaskRow extends ConsumerWidget {
   const _DownloadTaskRow({
     required this.id,
-    required this.coverLoader,
     required this.narrow,
     required this.inlineActions,
     required this.onPause,
     required this.onResume,
     required this.onRemove,
-    this.onPlay,
-    this.onOpenDirectory,
-    this.coverProvider,
   });
 
   final String id;
-  final DownloadCoverLoader coverLoader;
   final bool narrow, inlineActions;
   final VoidCallback onPause, onResume, onRemove;
-  final VoidCallback? onPlay, onOpenDirectory;
-  final ImageProvider<Object>? Function(DownloadTask)? coverProvider;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -539,15 +687,11 @@ final class _DownloadTaskRow extends ConsumerWidget {
     if (details == null) return const SizedBox.shrink();
     return _DownloadTaskCard(
       task: details.task,
-      coverLoader: coverLoader,
       narrow: narrow,
       inlineActions: inlineActions,
       onPause: onPause,
       onResume: onResume,
       onRemove: onRemove,
-      onPlay: onPlay,
-      onOpenDirectory: onOpenDirectory,
-      coverProvider: coverProvider,
     );
   }
 }
@@ -564,6 +708,8 @@ final class _DownloadCardDetails {
     task.directory,
     task.item,
     task.selection,
+    task.video,
+    task.audioQuality,
     task.status,
     task.failure,
   );
@@ -581,30 +727,21 @@ final class _DownloadCardDetails {
 final class _DownloadTaskCard extends StatelessWidget {
   const _DownloadTaskCard({
     required this.task,
-    required this.coverLoader,
     required this.narrow,
     required this.inlineActions,
     required this.onPause,
     required this.onResume,
     required this.onRemove,
-    this.onPlay,
-    this.onOpenDirectory,
-    this.coverProvider,
   });
-  static const padding = EdgeInsets.all(14);
 
   final DownloadTask task;
-  final DownloadCoverLoader coverLoader;
   final bool narrow, inlineActions;
   final VoidCallback onPause, onResume, onRemove;
-  final VoidCallback? onPlay, onOpenDirectory;
-  final ImageProvider<Object>? Function(DownloadTask)? coverProvider;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final completed = task.status == DownloadStatus.completed;
     final status = switch (task.status) {
       DownloadStatus.queued => '等待下载',
       DownloadStatus.resolving => '解析中',
@@ -637,13 +774,6 @@ final class _DownloadTaskCard extends StatelessWidget {
       _ => scheme.primaryContainer,
     };
     final coverWidth = narrow ? 96.0 : 160.0;
-    final localCover = completed ? coverProvider?.call(task) : null;
-    // Keep the decoded frame thumbnail-sized even for tall covers.
-    final coverDecodeEdge =
-        (coverWidth * MediaQuery.devicePixelRatioOf(context)).ceil().clamp(
-          1,
-          640,
-        );
     final coverPlaceholder = ColoredBox(
       color: scheme.surfaceContainerHigh,
       child: Icon(Icons.download_done_rounded, color: scheme.primary),
@@ -653,18 +783,7 @@ final class _DownloadTaskCard extends StatelessWidget {
       child: SizedBox(
         width: coverWidth,
         height: narrow ? 54 : 90,
-        child: localCover != null
-            ? DownloadLocalCover(
-                loader: coverLoader,
-                image: ResizeImage(
-                  localCover,
-                  width: coverDecodeEdge,
-                  height: coverDecodeEdge,
-                  policy: ResizeImagePolicy.fit,
-                ),
-                placeholder: coverPlaceholder,
-              )
-            : completed || task.item.video.coverUrl.isEmpty
+        child: task.item.video.coverUrl.isEmpty
             ? coverPlaceholder
             : AppCoverImage(
                 url: task.item.video.coverUrl,
@@ -678,25 +797,29 @@ final class _DownloadTaskCard extends StatelessWidget {
     final transferDetails = _DownloadTransferDetails(
       taskId: task.id,
       showSpeed: task.status == DownloadStatus.downloading,
-      badge: DecoratedBox(
-        decoration: BoxDecoration(
-          color: statusBackground,
-          borderRadius: BorderRadius.circular(6),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(statusIcon, size: 14, color: statusColor),
-              const SizedBox(width: 5),
-              Text(
-                status,
-                style: theme.textTheme.labelMedium?.copyWith(
-                  color: statusColor,
+      badge: ContentTransition(
+        identity: task.status,
+        motion: ContentMotion.label,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: statusBackground,
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(statusIcon, size: 14, color: statusColor),
+                const SizedBox(width: 5),
+                Text(
+                  status,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: statusColor,
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -706,12 +829,6 @@ final class _DownloadTaskCard extends StatelessWidget {
       runSpacing: 4,
       alignment: WrapAlignment.end,
       children: [
-        if (completed && onPlay != null)
-          TextButton.icon(
-            onPressed: onPlay,
-            icon: const Icon(Icons.play_arrow_rounded, size: 18),
-            label: const Text('播放'),
-          ),
         if (task.active)
           TextButton.icon(
             onPressed: onPause,
@@ -730,12 +847,6 @@ final class _DownloadTaskCard extends StatelessWidget {
             ),
             label: Text(task.status == DownloadStatus.failed ? '重试' : '继续'),
           ),
-        if (completed && onOpenDirectory != null)
-          TextButton.icon(
-            onPressed: onOpenDirectory,
-            icon: const Icon(Icons.folder_open_outlined, size: 18),
-            label: const Text('打开目录'),
-          ),
         TextButton.icon(
           onPressed: onRemove,
           style: TextButton.styleFrom(foregroundColor: scheme.onSurfaceVariant),
@@ -747,7 +858,7 @@ final class _DownloadTaskCard extends StatelessWidget {
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
-        padding: padding,
+        padding: DownloadListView.cardPadding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -797,14 +908,12 @@ final class _DownloadTaskCard extends StatelessWidget {
               )
             else
               transferDetails,
-            if (!completed) ...[
-              const SizedBox(height: 10),
-              _DownloadProgressIndicator(
-                taskId: task.id,
-                status: task.status,
-                color: statusColor,
-              ),
-            ],
+            const SizedBox(height: 10),
+            _DownloadProgressIndicator(
+              taskId: task.id,
+              status: task.status,
+              color: statusColor,
+            ),
             if (task.failure case final failure?) ...[
               const SizedBox(height: 10),
               Text(
@@ -923,7 +1032,7 @@ final class _DownloadFormatLabels extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Text(
-    '${downloadQualityText(task.selection.quality)} · ${downloadCodecText(task.selection.codec)} · ${task.selection.output.label}',
+    downloadFormatText(task),
     style: Theme.of(context).textTheme.bodySmall,
   );
 }
@@ -940,6 +1049,7 @@ final class _DeleteTaskDialogState extends State<_DeleteTaskDialog> {
   @override
   Widget build(BuildContext context) => AlertDialog(
     title: const Text('删除下载任务'),
+    scrollable: TelevisionScope.active(context),
     content: SizedBox(
       width: 400,
       child: Column(
@@ -950,6 +1060,8 @@ final class _DeleteTaskDialogState extends State<_DeleteTaskDialog> {
             '${widget.task.item.video.title} · ${widget.task.item.part.title}',
           ),
           const SizedBox(height: 12),
+          if (TelevisionScope.active(context))
+            Text(_deleteFiles ? '将移除记录并删除对应文件，无法撤销' : '仅移除任务记录，保留下载文件'),
           CheckboxListTile(
             contentPadding: EdgeInsets.zero,
             controlAffinity: ListTileControlAffinity.leading,
@@ -962,6 +1074,7 @@ final class _DeleteTaskDialogState extends State<_DeleteTaskDialog> {
     ),
     actions: [
       TextButton(
+        autofocus: TelevisionScope.active(context),
         onPressed: () => Navigator.pop(context),
         child: const Text('取消'),
       ),
@@ -991,20 +1104,53 @@ final class _DownloadSettingsDialogState
   late final TextEditingController _directory = TextEditingController(
     text: widget.preferences.directory ?? '',
   );
+  bool _picking = false;
   bool _saving = false;
+  VoidCallback? _discardSelection;
   String? _error;
 
   @override
   void dispose() {
+    _discardSelection?.call();
     _directory.dispose();
     super.dispose();
   }
 
+  Future<void> _pickDirectory(DownloadDirectoryChooser picker) async {
+    if (_picking || _saving) return;
+    setState(() {
+      _picking = true;
+      _error = null;
+    });
+    try {
+      final current = _directory.text.trimLeft();
+      final selected = await picker.pick(
+        View.of(context).viewId,
+        p.isAbsolute(current) ? current : null,
+      );
+      if (selected == null) return;
+      if (picker.discard case final discard?) {
+        if (!mounted) {
+          await discard(selected);
+          return;
+        }
+        _discardSelection = () => unawaited(discard(selected));
+      }
+      if (mounted) _directory.text = selected;
+    } on AppFailure catch (error) {
+      if (mounted) setState(() => _error = error.message);
+    } finally {
+      if (mounted) setState(() => _picking = false);
+    }
+  }
+
   Future<void> _save() async {
-    final value = _directory.text.trim();
+    if (_picking || _saving) return;
+    // Trailing spaces can be part of a directory name returned by the picker.
+    final value = _directory.text.trimLeft();
     if (widget.allowCustomDirectory &&
         value.isNotEmpty &&
-        !_absolutePath(value)) {
+        !p.isAbsolute(value)) {
       setState(() => _error = '请输入绝对路径');
       return;
     }
@@ -1033,10 +1179,50 @@ final class _DownloadSettingsDialogState
     }
   }
 
-  bool _absolutePath(String path) =>
-      RegExp(r'^[A-Za-z]:[\\/]').hasMatch(path) ||
-      path.startsWith('/') ||
-      path.startsWith(r'\\');
+  Widget _directoryField() {
+    final picker = ref.watch(downloadDirectoryPickerProvider);
+    final busy = _saving || _picking;
+    final choose = picker == null || busy ? null : () => _pickDirectory(picker);
+    if (picker?.pickerOnly ?? false) {
+      // Show a folder name, not the provider's internal sandbox path.
+      final selected = _directory.text;
+      return ListTile(
+        contentPadding: EdgeInsets.zero,
+        enabled: !busy,
+        onTap: choose,
+        leading: const Icon(Icons.folder_open),
+        title: const Text('自定义下载目录'),
+        subtitle: Text(selected.isEmpty ? '点击选择文件夹' : p.basename(selected)),
+        trailing: selected.isEmpty
+            ? null
+            : IconButton(
+                tooltip: '恢复默认目录',
+                onPressed: busy
+                    ? null
+                    : () => setState(() {
+                        _directory.clear();
+                        _error = null;
+                      }),
+                icon: const Icon(Icons.clear),
+              ),
+      );
+    }
+    return TextField(
+      controller: _directory,
+      readOnly: busy,
+      decoration: InputDecoration(
+        labelText: '自定义下载目录',
+        hintText: '留空使用默认目录',
+        suffixIcon: picker == null
+            ? null
+            : IconButton(
+                tooltip: '选择下载目录',
+                onPressed: choose,
+                icon: const Icon(Icons.folder_open),
+              ),
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => AlertDialog(
@@ -1080,17 +1266,16 @@ final class _DownloadSettingsDialogState
               icon: const Icon(Icons.folder_open),
               label: const Text('公共下载位置（更改仅影响新任务）'),
             )
+          else if (ref.watch(autoImportDownloadsToPhotosProvider))
+            const Text('默认保存在「文件」中 BiliSail 的离线文件夹。更改目录只影响新任务。兼容的合并视频会另存到相册。')
           else
-            const Text('默认保存在应用文档目录的离线文件夹。目录变更只影响之后新增的任务。'),
+            const Text('默认保存在应用的离线文件夹。目录变更只影响之后新增的任务。'),
           if (widget.allowCustomDirectory) ...[
             const SizedBox(height: 12),
-            TextField(
-              controller: _directory,
-              decoration: const InputDecoration(
-                labelText: '自定义下载目录',
-                hintText: '留空使用默认目录',
-              ),
-            ),
+            if (TelevisionScope.active(context))
+              TelevisionTextField(controller: _directory, label: '自定义下载目录')
+            else
+              _directoryField(),
           ],
           if (_error case final error?) ...[
             const SizedBox(height: 12),
@@ -1104,11 +1289,12 @@ final class _DownloadSettingsDialogState
     ),
     actions: [
       TextButton(
+        autofocus: TelevisionScope.active(context),
         onPressed: _saving ? null : () => Navigator.pop(context),
         child: const Text('取消'),
       ),
       FilledButton(
-        onPressed: _saving ? null : _save,
+        onPressed: _saving || _picking ? null : _save,
         child: Text(_saving ? '保存中…' : '保存'),
       ),
     ],

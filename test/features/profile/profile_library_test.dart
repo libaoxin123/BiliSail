@@ -1,4 +1,5 @@
 import '../../support/material_tooltip_finder.dart';
+import '../../support/television_test_host.dart';
 
 import 'dart:async';
 
@@ -73,6 +74,7 @@ void main() {
   Future<void> mount(
     WidgetTester tester, {
     double width = 390,
+    bool television = false,
     double scale = 1,
     ProfileSection section = ProfileSection.collections,
     ValueChanged<String>? onSeason,
@@ -85,20 +87,23 @@ void main() {
     await tester.pumpWidget(
       UncontrolledProviderScope(
         container: container,
-        child: MaterialApp(
-          theme: BiliTheme.light(),
-          builder: (context, child) => MediaQuery(
-            data: MediaQuery.of(context)
-                .copyWith(textScaler: TextScaler.linear(scale)),
-            child: AppNoticeHost(child: child ?? const SizedBox()),
-          ),
-          home: Scaffold(
-            body: ProfileScreen(
-              id: _id,
-              isSelf: true,
-              initialSection: section,
-              onOpenSeason: onSeason,
-              onOpenVideo: onVideo,
+        child: withTelevisionScope(
+          enabled: television,
+          MaterialApp(
+            theme: BiliTheme.light(),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: AppNoticeHost(child: child ?? const SizedBox()),
+            ),
+            home: Scaffold(
+              body: ProfileScreen(
+                id: _id,
+                isSelf: true,
+                initialSection: section,
+                onOpenSeason: onSeason,
+                onOpenVideo: onVideo,
+              ),
             ),
           ),
         ),
@@ -106,6 +111,26 @@ void main() {
     );
     await tester.pumpAndSettle();
   }
+
+  testWidgets('TV opens a collection and activates its video with the remote', (
+    tester,
+  ) async {
+    VideoSummary? opened;
+    await mount(
+      tester,
+      width: 960,
+      television: true,
+      onVideo: (value) => opened = value,
+    );
+    await focusRemoteCard(tester);
+    await pressRemote(tester);
+    expect(repository.reads.last.$2, _collection.collection);
+    expect(opened, isNull);
+    await focusRemoteCard(tester);
+    await pressRemote(tester);
+    expect(opened?.id, _video.id);
+    expect(tester.takeException(), isNull);
+  });
 
   for (final width in [320.0, 600.0, 1440.0]) {
     for (final scale in [1.0, 2.0]) {
@@ -126,6 +151,10 @@ void main() {
           await tester.tap(collection);
           await tester.pumpAndSettle();
           expect(repository.reads.last.$2, _collection.collection);
+          expect(
+            find.byKey(const ValueKey('profile-collection-sort')),
+            findsOneWidget,
+          );
           expect(find.text('合集中的投稿'), findsOneWidget);
           await tester.tap(find.text('合集中的投稿'));
           expect(opened?.id, _video.id);
@@ -146,6 +175,60 @@ void main() {
       );
     }
   }
+  testWidgets(
+    'collection sort menu switches order and reopens in default order',
+    (tester) async {
+      await mount(tester, width: 320, scale: 2);
+      final collection = find.byKey(
+        const ValueKey('profile-library-collection-season:12'),
+      );
+      final sort = find.byKey(const ValueKey('profile-collection-sort'));
+      String? selectedOrder() =>
+          tester.widget<PopupMenuButton<ProfileCollectionOrder>>(sort).tooltip;
+
+      Future<void> choose(String label, {required String checked}) async {
+        await tester.tap(sort);
+        await tester.pumpAndSettle();
+        expect(
+          tester
+              .widget<CheckedPopupMenuItem<ProfileCollectionOrder>>(
+                find.widgetWithText(
+                  CheckedPopupMenuItem<ProfileCollectionOrder>,
+                  checked,
+                ),
+              )
+              .checked,
+          isTrue,
+        );
+        await tester.tap(find.text(label));
+        await tester.pumpAndSettle();
+      }
+
+      expect(sort, findsNothing);
+      await tester.tap(collection);
+      await tester.pumpAndSettle();
+      expect(selectedOrder(), '排序方式（默认排序）');
+      await choose('倒序排序', checked: '默认排序');
+      expect(selectedOrder(), '排序方式（倒序排序）');
+      await choose('默认排序', checked: '倒序排序');
+      expect(selectedOrder(), '排序方式（默认排序）');
+      await choose('倒序排序', checked: '默认排序');
+      await tester.tap(findMaterialTooltip('返回合集'));
+      await tester.pumpAndSettle();
+      expect(sort, findsNothing);
+      await tester.tap(collection);
+      await tester.pumpAndSettle();
+      expect(selectedOrder(), '排序方式（默认排序）');
+      expect(repository.collectionOrders, [
+        'original',
+        'reversed',
+        'original',
+        'reversed',
+        'original',
+      ]);
+      expect(tester.takeException(), isNull);
+    },
+  );
   for (final section in [ProfileSection.bangumi, ProfileSection.cinema]) {
     testWidgets(
       '${section.name} uses internal season navigation and retains its loaded list',
@@ -281,6 +364,7 @@ class _Library implements ProfileRepository, ProfileDetailsRepository {
   bool images = false;
   Completer<ProfileSpaceDetails>? details;
   final reads = <(ProfileSection, ProfileCollectionId?, String?)>[];
+  final collectionOrders = <String>[];
   @override
   String get accountScope => 'user:1';
   @override
@@ -327,6 +411,7 @@ class _Library implements ProfileRepository, ProfileDetailsRepository {
     required RequestCancellation cancellation,
   }) async {
     reads.add((section, collection, folderId));
+    if (collection != null) collectionOrders.add(order);
     final items = switch (section) {
       ProfileSection.collections when collection == null => const [_collection],
       ProfileSection.collections || ProfileSection.videos => const [

@@ -7,6 +7,7 @@ enum ShortcutAction {
   seekBack('后退', ['ArrowLeft']),
   seekForward('前进（长按临时倍速）', ['ArrowRight']),
   seekLarge('前进 90 秒', ['O', 'P']),
+  skipSegment('跳过当前片段（片头、片尾、空降助手）', [], addedKeys: ['J']),
   volumeUp('提高音量', ['ArrowUp']),
   volumeDown('降低音量', ['ArrowDown']),
   volumeUpTen('提高音量 10%', [], addedKeys: ['Shift+ArrowUp']),
@@ -22,7 +23,7 @@ enum ShortcutAction {
   doubleRate('设为 2 倍速', [], addedKeys: ['Shift+2']),
   previousPart('上一分 P', ['Z', 'N', 'Comma'], addedKeys: ['BracketLeft']),
   nextPart('下一分 P', ['X', 'M', 'Period'], addedKeys: ['BracketRight']),
-  likeVideo('点赞 / 取消点赞视频', [], addedKeys: ['Q']),
+  likeVideo('点赞 / 取消点赞视频（长按一键三连）', [], addedKeys: ['Q']),
   coinVideo('为视频投币', []),
   favoriteVideo('收藏视频', [], addedKeys: ['E']),
   shareVideo('分享视频（复制链接）', [], addedKeys: ['V']),
@@ -83,3 +84,5 @@ enum ReservedShortcut {
   imageZoomIn,
   imageZoomOut,
 }
+
+enum FeaturedPagingShortcut { previous, next }

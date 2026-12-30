@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:ui' as ui;
 
 import 'package:bili_player/bili_player.dart';
@@ -27,7 +28,65 @@ final class _Output implements FlutterVideoOutput, VideoFrameReadiness {
   Widget buildVideoSurface() => ColoredBox(color: color);
 }
 
+final class _ExportOutput extends _Output implements VideoFrameExporter {
+  _ExportOutput() : super(const Color(0xFF000000));
+  final result = Completer<Uint8List?>();
+  @override
+  ValueListenable<bool> get canExportFrame => ready;
+  @override
+  Future<Uint8List?> exportFrame() => result.future;
+}
+
 void main() {
+  test(
+    'nested outputs export only the current binding and never a late frame',
+    () async {
+      final first = _ExportOutput();
+      final second = _ExportOutput()..ready.value = false;
+      final child = SwitchingVideoOutput()..bind(first);
+      final output = SwitchingVideoOutput()..bind(child);
+      expect(output.canExportFrame.value, isTrue);
+      final pending = output.exportFrame();
+      child.bind(second);
+      expect(output.canExportFrame.value, isFalse);
+      expect(await output.exportFrame(), isNull);
+      first.result.complete(Uint8List.fromList([1]));
+      expect(await pending, isNull);
+      second.ready.value = true;
+      expect(output.canExportFrame.value, isTrue);
+      second.result.complete(Uint8List.fromList([2]));
+      expect(await output.exportFrame(), [2]);
+      child.bind(_Output(const Color(0xffffffff)));
+      expect(output.canExportFrame.value, isFalse);
+      output.dispose();
+      child.dispose();
+    },
+  );
+  testWidgets('only the current surface can request a system HDR change', (
+    tester,
+  ) async {
+    final first = _HdrOutput();
+    final second = _HdrOutput();
+    final output = SwitchingVideoOutput()..bind(first);
+    await tester.pumpWidget(VideoSurface.output(output: output));
+    expect(first.enabled, isFalse);
+    await tester.pumpWidget(
+      VideoSurface.output(output: output, autoSwitchSystemHdr: true),
+    );
+    expect(first.enabled, isTrue);
+    output.bind(second);
+    expect(first.enabled, isFalse);
+    expect(second.enabled, isTrue);
+    final previous = second.currentOwner;
+    await tester.pumpWidget(
+      VideoSurface.output(key: const ValueKey('inline'), output: output),
+    );
+    output.setAutoSwitchSystemHdr(previous, true);
+    expect(second.enabled, isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+    output.dispose();
+  });
+
   testWidgets(
     'native plane pixels bridge a replacement without capturing the Flutter hole',
     (tester) async {
@@ -132,6 +191,20 @@ void main() {
       if (!dispose) output.dispose();
     }
   });
+}
+
+final class _HdrOutput extends _Output implements SystemHdrOutput {
+  _HdrOutput() : super(const Color(0xff000000));
+  bool enabled = false;
+  late Object currentOwner;
+  @override
+  void setAutoSwitchSystemHdr(Object owner, bool enabled) {
+    currentOwner = owner;
+    this.enabled = enabled;
+  }
+
+  @override
+  void detach(Object owner) => enabled = false;
 }
 
 final class _NativeOutput extends _Output implements NativeVideoFrameCapture {

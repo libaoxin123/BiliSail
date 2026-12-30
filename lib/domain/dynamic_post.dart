@@ -1,9 +1,10 @@
 import 'article_address.dart';
 import 'comment_target.dart';
+import 'content_filter.dart';
 import 'user.dart';
 import 'video.dart';
 
-enum DynamicTextKind { plain, emoji, mention, topic, link, pictures }
+enum DynamicTextKind { plain, emoji, mention, topic, link, pictures, lottery }
 
 enum DynamicCardKind {
   article,
@@ -41,11 +42,13 @@ final class DynamicContentCard {
     this.url,
     this.actionLabel = '',
     this.actionUrl,
+    this.lotteryPrize,
     this.reservation,
   });
   final DynamicCardKind kind;
   final String title, description, detail, badge, actionLabel;
   final Uri? coverUrl, url, actionUrl;
+  final ({String text, Uri? url})? lotteryPrize;
   final DynamicReservation? reservation;
 }
 
@@ -130,6 +133,9 @@ final class DynamicPost {
     this.publishText = '',
     this.actionText = '',
     this.text = '',
+    this.descriptionText = '',
+    this.opusSummary = '',
+    this.hasGoods = false,
     this.topic,
     this.badge = '',
     this.notice = '',
@@ -167,6 +173,8 @@ final class DynamicPost {
       publishText,
       actionText,
       text,
+      descriptionText,
+      opusSummary,
       typeLabel,
       linkTitle,
       linkDescription;
@@ -186,6 +194,7 @@ final class DynamicPost {
   final DynamicPost? original;
   final int? repostCount, commentCount, likeCount;
   final CommentTarget? commentTarget;
+  final bool hasGoods;
   final bool unavailable,
       pinned,
       onlySelf,
@@ -194,6 +203,35 @@ final class DynamicPost {
       commentForbidden,
       repostForbidden,
       likeForbidden;
+
+  bool blockedBy(ContentFilter filter) {
+    if (!filter.enabled) return false;
+    for (DynamicPost? post = this; post != null; post = post.original) {
+      if (filter.blockGoods && post.hasGoods) return true;
+      if (filter.matches(post.title) ||
+          filter.matches(post.text) ||
+          (post.descriptionText != post.text &&
+              filter.matches(post.descriptionText)) ||
+          (post.opusSummary != post.text && filter.matches(post.opusSummary)) ||
+          filter.matches(post.video?.title ?? '') ||
+          filter.matches(post.linkTitle)) {
+        return true;
+      }
+      for (final card in post.contentCards) {
+        final blocked = switch (card.kind) {
+          DynamicCardKind.goods => filter.blockGoods,
+          DynamicCardKind.article ||
+          DynamicCardKind.ugc ||
+          DynamicCardKind.season ||
+          DynamicCardKind.pgc ||
+          DynamicCardKind.course => filter.matches(card.title),
+          _ => false,
+        };
+        if (blocked) return true;
+      }
+    }
+    return false;
+  }
 
   DynamicPost withManagement({
     bool? pinned,
@@ -210,6 +248,9 @@ final class DynamicPost {
     publishText: publishText,
     actionText: actionText,
     text: text,
+    descriptionText: descriptionText,
+    opusSummary: opusSummary,
+    hasGoods: hasGoods,
     topic: topic,
     badge: badge,
     notice: notice,

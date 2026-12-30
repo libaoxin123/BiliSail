@@ -2,6 +2,7 @@ import 'package:bilisail/app/shell.dart';
 import 'package:bilisail/app/theme.dart';
 import 'package:bilisail/features/settings/domain/app_settings.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 
@@ -38,6 +39,7 @@ void main() {
                   for (final path in [
                     '/',
                     '/me',
+                    '/featured',
                     '/history',
                     '/search',
                     '/settings',
@@ -49,7 +51,12 @@ void main() {
           );
           addTearDown(router.dispose);
           await tester.pumpWidget(
-            MaterialApp.router(theme: BiliTheme.light(), routerConfig: router),
+            ProviderScope(
+              child: MaterialApp.router(
+                theme: BiliTheme.light(),
+                routerConfig: router,
+              ),
+            ),
           );
           await tester.pumpAndSettle();
 
@@ -91,7 +98,9 @@ void main() {
               ('/me?section=favorites&tab=home', 'mine'),
               ('/?channel=popular&section=每周必看&tab=home', 'home'),
               ('/?channel=videoDynamic&tab=home', 'dynamic'),
-              ('/settings?section=appearance&tab=home', 'settings'),
+              ('/featured?tab=home', 'featured'),
+              if (width >= 600)
+                ('/settings?section=appearance&tab=home', 'settings'),
             ]) {
               router.go(location);
               await tester.pumpAndSettle();

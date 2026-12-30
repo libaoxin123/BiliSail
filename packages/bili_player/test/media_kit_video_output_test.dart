@@ -1,10 +1,13 @@
 import 'dart:async';
 
-import 'package:bili_player/bili_player.dart' show VideoDecodingMode;
+import 'package:bili_player/bili_player.dart'
+    show VideoDecodingMode, VideoDimensions;
 import 'package:bili_player/src/media_kit_video_output.dart';
+import 'package:bili_player/src/playback_backend.dart';
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:media_kit/media_kit.dart' as mk;
 import 'package:media_kit_video/media_kit_video.dart' as mkv;
@@ -15,6 +18,9 @@ final class _Player extends mk.PlatformPlayer {
   bool get hasWidthListener => widthController.hasListener;
   bool get hasHeightListener => heightController.hasListener;
   int pauses = 0, plays = 0;
+
+  @override
+  Future<int> get handle async => 123;
 
   @override
   Future<void> pause() async {
@@ -39,6 +45,20 @@ final class _Player extends mk.PlatformPlayer {
 
 final class _SdkPlayer extends Fake implements mk.Player {
   _SdkPlayer(this.platform);
+  Completer<Uint8List?>? pending;
+  int captures = 0;
+
+  @override
+  Future<Uint8List?> screenshot({
+    String? format = 'image/jpeg',
+    bool includeLibassSubtitles = false,
+  }) async {
+    expect(format, 'image/jpeg');
+    expect(includeLibassSubtitles, isFalse);
+    captures++;
+    return pending?.future ?? Uint8List.fromList([255, 216, 255]);
+  }
+
   @override
   final _Player platform;
   @override
@@ -74,7 +94,11 @@ final class _PlatformOutput extends mkv.PlatformVideoController {
   @override
   Future<void> setSize({int? width, int? height}) async {}
 
-  void renderFrame() => waitUntilFirstFrameRenderedCompleter.complete();
+  void renderFrame() {
+    if (!waitUntilFirstFrameRenderedCompleter.isCompleted) {
+      waitUntilFirstFrameRenderedCompleter.complete();
+    }
+  }
 }
 
 final class _Controller extends Fake implements mkv.VideoController {
@@ -121,7 +145,284 @@ final class _Harness {
   Widget build() => MaterialApp(home: output.buildVideoSurface());
 }
 
+// The rasterizer samples this rectangle, including retained ancestor layers
+// and the view's device pixel ratio. Widget layout alone omits both.
+Rect _physicalTextureRect(WidgetTester tester) {
+  final texture = tester
+      .layerListOf(find.byType(Texture))
+      .whereType<TextureLayer>()
+      .single;
+  final path = <Layer>[];
+  for (Layer? layer = texture; layer != null; layer = layer.parent) {
+    path.add(layer);
+  }
+  final transform = Matrix4.identity();
+  for (final layer in path.reversed) {
+    layer.parent?.applyTransform(layer, transform);
+  }
+  return MatrixUtils.transformRect(transform, texture.rect);
+}
+
 void main() {
+  testWidgets('1:1 texture snaps at both axes and responds to output resize', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    final player = _Player()..publishDimensions(1920, 1080);
+    final controller = _Controller(player, 44);
+    final harness = _Harness()..controllers.value = controller;
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox());
+      harness.output.dispose();
+      controller.dispose();
+      await player.dispose();
+    });
+    tester.view.physicalSize = const Size(1920, 1181);
+    await tester.pumpWidget(harness.build());
+    await tester.pump();
+    final video = tester.state(find.byType(mkv.Video));
+    expect(
+      _physicalTextureRect(tester),
+      const Rect.fromLTWH(0, 51, 1920, 1080),
+    );
+    tester.view.physicalSize = const Size(1920, 1180);
+    await tester.pump();
+    expect(
+      _physicalTextureRect(tester),
+      const Rect.fromLTWH(0, 50, 1920, 1080),
+    );
+
+    // A real resize is still bilinear, with the original fractional placement.
+    tester.view.physicalSize = const Size(1921, 1181);
+    await tester.pump();
+    expect(
+      _physicalTextureRect(tester),
+      const Rect.fromLTWH(0, 50.21875, 1921, 1080.5625),
+    );
+    expect(
+      tester.widget<Texture>(find.byType(Texture)).filterQuality,
+      FilterQuality.low,
+    );
+
+    tester.view.physicalSize = const Size(1181, 1920);
+    controller.rect.value = const Rect.fromLTWH(0, 0, 1080, 1920);
+    await tester.pump();
+    expect(
+      _physicalTextureRect(tester),
+      const Rect.fromLTWH(51, 0, 1080, 1920),
+    );
+    controller.rect.value = const Rect.fromLTWH(0, 0, 540, 960);
+    await tester.pump();
+    expect(
+      _physicalTextureRect(tester),
+      const Rect.fromLTWH(50.5, 0, 1080, 1920),
+    );
+    expect(tester.state(find.byType(mkv.Video)), same(video));
+  });
+
+  testWidgets(
+    'pixel alignment follows the view and retained parent transforms',
+    (tester) async {
+      tester.view.devicePixelRatio = 1.25;
+      tester.view.physicalSize = const Size(2200, 1400);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final player = _Player()..publishDimensions(1920, 1080);
+      final controller = _Controller(player, 44);
+      final harness = _Harness()..controllers.value = controller;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        harness.output.dispose();
+        controller.dispose();
+        await player.dispose();
+      });
+      final retained = RepaintBoundary(
+        child: SizedBox(width: 1280, height: 787, child: harness.surface),
+      );
+      Widget build(double y, {double zoom = 1, double skew = 0}) => MaterialApp(
+        home: Align(
+          alignment: Alignment.topLeft,
+          child: Transform.translate(
+            offset: Offset(0.2, y),
+            child: Transform(
+              transform: Matrix4.diagonal3Values(1.2 * zoom, 1.2 * zoom, 1)
+                ..setEntry(0, 1, skew),
+              child: MediaQuery(
+                data: const MediaQueryData(devicePixelRatio: 1.5),
+                child: retained,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(build(0));
+      await tester.pump();
+      final retainedLayer = tester
+          .renderObject<RenderRepaintBoundary>(find.byWidget(retained))
+          .debugLayer;
+      expect(
+        _physicalTextureRect(tester),
+        rectMoreOrLessEquals(const Rect.fromLTWH(0, 50, 1920, 1080)),
+      );
+      await tester.pumpWidget(build(1.2));
+      expect(
+        tester
+            .renderObject<RenderRepaintBoundary>(find.byWidget(retained))
+            .debugLayer,
+        same(retainedLayer),
+      );
+      expect(
+        _physicalTextureRect(tester),
+        rectMoreOrLessEquals(const Rect.fromLTWH(0, 52, 1920, 1080)),
+      );
+      await tester.pumpWidget(build(1.2, zoom: 1.5));
+      final zoomed = _physicalTextureRect(tester);
+      expect(zoomed.left, closeTo(0.25, 1e-7));
+      expect(zoomed.top, closeTo(76.875, 1e-7));
+      expect(zoomed.width, closeTo(2880, 1e-7));
+      await tester.pumpWidget(build(0, skew: 0.1));
+      expect(_physicalTextureRect(tester).top, closeTo(50.25, 1e-7));
+      await tester.pumpWidget(build(0));
+      expect(_physicalTextureRect(tester).top, closeTo(50, 1e-7));
+      expect(tester.binding.hasScheduledFrame, isFalse);
+    },
+  );
+
+  testWidgets(
+    'direct output reads only the current Android surface and discards pre-seek pixels',
+    (tester) async {
+      const channel = MethodChannel('com.alexmercerind/media_kit_video');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      final player = _Player()..publishDimensions(1080, 1920);
+      final controller = _Controller(player, 44);
+      final sdk = controller.player as _SdkPlayer;
+      final harness = _Harness()..controllers.value = controller;
+      final output = harness.output;
+      addTearDown(() async {
+        messenger.setMockMethodCallHandler(channel, null);
+        await tester.pumpWidget(const SizedBox());
+        output.dispose();
+        controller.dispose();
+        await player.dispose();
+      });
+      final pending = Completer<Uint8List?>();
+      var requests = 0;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expectSync(call.method, 'BiliSail.CaptureFrame');
+        expectSync(call.arguments, {
+          'handle': '123',
+          'generation': '7',
+          'width': 1080,
+          'height': 1920,
+        });
+        requests++;
+        if (requests == 2) return pending.future;
+        if (requests == 3) return null;
+        return Uint8List.fromList([1, 2, 3]);
+      });
+      await output.bindPlayer(
+        sdk,
+        generation: 7,
+        decoding: VideoDecodingMode.automatic,
+      );
+      output.confirmSourceFrame(androidDriver: 'mediacodec_embed');
+      output.updateVideoDimensions(const VideoDimensions(1080, 1920));
+      await tester.pumpWidget(harness.build());
+      await tester.pump();
+      expect(await output.exportFrame(), [1, 2, 3]);
+      final stale = output.exportFrame();
+      await tester.pump();
+      output.invalidateFrameExport();
+      pending.complete(Uint8List(3));
+      expect(await stale, isNull);
+      expect(await output.exportFrame(), isNull);
+      expect(sdk.captures, 0);
+      output.confirmSourceFrame(androidDriver: 'gpu-next');
+      expect(await output.exportFrame(), [255, 216, 255]);
+      expect(requests, 3);
+      expect(sdk.captures, 1);
+      output.resetSource(preview: true);
+      output.updateVideoDimensions(const VideoDimensions(1080, 1920));
+      output.confirmSourceFrame(androidDriver: 'mediacodec_embed');
+      await tester.pump();
+      await tester.pump();
+      expect(output.frameReady.value, isTrue);
+      expect(output.canExportFrame.value, isFalse);
+      expect(await output.exportFrame(), isNull);
+      expect(requests, 3);
+      expect([player.pauses, player.plays], [0, 0]);
+    },
+  );
+
+  testWidgets(
+    'frame export waits for a presented SDR source and rejects stale or oversized frames',
+    (tester) async {
+      final player = _Player()..publishDimensions(1920, 1080);
+      final controller = _Controller(player, 44);
+      final sdk = controller.player as _SdkPlayer;
+      final harness = _Harness()..controllers.value = controller;
+      final output = harness.output;
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox());
+        output.dispose();
+        controller.dispose();
+        await player.dispose();
+      });
+      await output.bindPlayer(
+        sdk,
+        generation: 1,
+        decoding: VideoDecodingMode.automatic,
+      );
+      expect(output.canExportFrame.value, isFalse);
+      await tester.pumpWidget(harness.build());
+      await tester.pump();
+      expect(output.frameReady.value, isTrue);
+      expect(await output.exportFrame(), isNull);
+      output.updateVideoDimensions(const VideoDimensions(7680, 4320));
+      expect(await output.exportFrame(), isNull);
+      expect(sdk.captures, 0);
+      output.updateVideoDimensions(const VideoDimensions(1920, 1080));
+      expect(output.canExportFrame.value, isTrue);
+      expect(await output.exportFrame(), [255, 216, 255]);
+      sdk.pending = Completer();
+      final pending = output.exportFrame();
+      output.advanceGeneration(2);
+      sdk.pending!.complete(Uint8List(8));
+      expect(await pending, isNull);
+      output.resetSource();
+      expect(output.canExportFrame.value, isFalse);
+      expect(await output.exportFrame(), isNull);
+      expect(sdk.captures, 2);
+    },
+  );
+
+  testWidgets(
+    'mobile video texture leaves the screen lock to the shared surface',
+    (tester) async {
+      final player = _Player()..publishDimensions(1920, 1080);
+      final controller = _Controller(player, 1);
+      final harness = _Harness()..controllers.value = controller;
+      addTearDown(() async {
+        harness.output.dispose();
+        controller.dispose();
+        await player.dispose();
+      });
+
+      await tester.pumpWidget(harness.build());
+      expect(
+        tester.widget<mkv.Video>(find.byType(mkv.Video)).wakelock,
+        isFalse,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+    variant: TargetPlatformVariant({
+      TargetPlatform.android,
+      TargetPlatform.iOS,
+    }),
+  );
+
   testWidgets(
     'new video controller starts initialization while mobile vsync is paused',
     (tester) async {
@@ -158,6 +459,69 @@ void main() {
     },
     variant: TargetPlatformVariant.only(TargetPlatform.android),
   );
+
+  for (final startInBackground in [false, true]) {
+    testWidgets(
+      'Android startup can proceed without raster presentation in the '
+      'background (already paused=$startInBackground)',
+      (tester) async {
+        final binding = tester.binding;
+        final player = _Player()..publishDimensions(1920, 1080);
+        final controller = _Controller(player, 44, rendered: false);
+        final harness = _Harness();
+        final operation = PlaybackOperation(1, const Duration(seconds: 5));
+        void pauseFrames() {
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        }
+
+        void resumeFrames() {
+          if (binding.lifecycleState == AppLifecycleState.resumed) return;
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+          binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        }
+
+        addTearDown(() async {
+          resumeFrames();
+          controller.renderFrame();
+          await tester.pumpWidget(const SizedBox());
+          harness.output.dispose();
+          controller.dispose();
+          await player.dispose();
+        });
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        harness.output.resetSource();
+        harness.controllers.value = controller;
+        await tester.pumpWidget(harness.build());
+        harness.output.confirmSourceFrame();
+        if (startInBackground) pauseFrames();
+
+        var ready = false;
+        final presentation = harness.output.waitForPresentation(operation);
+        unawaited(presentation.then((_) => ready = true));
+        if (!startInBackground) {
+          await tester.idle();
+          expect(ready, isFalse);
+          pauseFrames();
+        }
+        await tester.idle();
+        expect(binding.framesEnabled, isFalse);
+        expect(ready, isTrue);
+        expect(harness.output.frameReady.value, isFalse);
+
+        resumeFrames();
+        await tester.pump();
+        expect(harness.output.frameReady.value, isFalse);
+        controller.renderFrame();
+        await tester.pump();
+        await tester.pump();
+        expect(harness.output.frameReady.value, isTrue);
+      },
+      variant: TargetPlatformVariant.only(TargetPlatform.android),
+    );
+  }
 
   testWidgets(
     'a reused texture stays masked until the new source confirms its frame',

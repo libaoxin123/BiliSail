@@ -1,9 +1,12 @@
 import 'dart:async';
 
+import 'models/app_feedback.dart';
 import 'models/video_access.dart';
+import 'models/message_models.dart';
 import 'models/audio_loudness.dart';
 export 'models/audio_loudness.dart';
 export 'models/video_access.dart';
+export 'models/app_feedback.dart';
 
 enum ApiFailureCategory {
   cancelled,
@@ -94,13 +97,25 @@ final class ApiPage<T> {
   final int? totalCount;
 }
 
+final class ApiSessionPage extends ApiPage<ApiInboxEntry> {
+  const ApiSessionPage(
+    super.items, {
+    required super.hasMore,
+    super.nextCursor,
+    required this.canReadAll,
+  });
+  final bool canReadAll;
+}
+
 final class ApiVideoSummary {
   const ApiVideoSummary({
     required this.bvid,
+    this.aid,
     required this.title,
     required this.coverUrl,
     required this.ownerName,
     required this.duration,
+    this.cover43Url,
     this.playCount,
     this.likeCount,
     this.categoryName,
@@ -111,12 +126,17 @@ final class ApiVideoSummary {
     this.ownerMid,
     this.recommendationReason,
     this.recommendationFeedback,
+    this.featuredTrackId,
+    this.storyFeedback,
     this.previewCid,
+    this.partCount,
     this.access = const ApiVideoAccess(),
   });
   final String bvid;
+  final String? aid;
   final String title;
   final Uri? coverUrl;
+  final Uri? cover43Url;
   final String ownerName;
   final Duration duration;
   final int? playCount;
@@ -129,8 +149,19 @@ final class ApiVideoSummary {
   final String? ownerMid;
   final String? recommendationReason;
   final ApiRecommendationFeedback? recommendationFeedback;
+  final String? featuredTrackId;
+  final ({String goto, List<ApiAppFeedbackReason> reasons})? storyFeedback;
   final String? previewCid;
+  final int? partCount;
   final ApiVideoAccess access;
+}
+
+enum ApiRecommendationFeedbackReason {
+  content('1'),
+  uploader('4');
+
+  const ApiRecommendationFeedbackReason(this.id);
+  final String id;
 }
 
 final class ApiRecommendationFeedback {
@@ -139,8 +170,10 @@ final class ApiRecommendationFeedback {
     required this.goto,
     required this.trackId,
     required this.ownerMid,
+    this.reason = ApiRecommendationFeedbackReason.content,
   });
   final String aid, goto, trackId, ownerMid;
+  final ApiRecommendationFeedbackReason reason;
 }
 
 final class ApiVideoPage {
@@ -202,6 +235,7 @@ final class ApiVideoComment {
     this.emotes = const {},
     this.mentionedUsers = const {},
     this.linkTitles = const {},
+    this.hasGoodsLink = false,
     this.pictures = const [],
     this.authorMid,
     this.state,
@@ -225,6 +259,7 @@ final class ApiVideoComment {
   /// Server-supplied mention names mapped to decimal user IDs.
   final Map<String, String> mentionedUsers;
   final Map<String, String> linkTitles;
+  final bool hasGoodsLink;
   final List<Uri> pictures;
   final bool liked;
   final bool isPinned, isUpPinned, isUpAuthor, upLiked, upReplied;
@@ -263,10 +298,16 @@ final class ApiVideoCollectionEntry {
     required this.title,
     this.pages = const [],
     this.duration,
+    this.aid,
+    this.coverUrl,
+    this.ownerName,
+    this.description,
   });
   final String bvid;
   final String title;
   final Duration? duration;
+  final String? aid, ownerName, description;
+  final Uri? coverUrl;
 
   /// Empty when the collection response omits parts; load video detail lazily.
   final List<ApiVideoPage> pages;
@@ -306,7 +347,9 @@ final class ApiVideoDetail {
     this.ownerMid,
     this.likeCount,
     this.coinCount,
+    this.coinLimit = 2,
     this.favoriteCount,
+    this.shareCount,
     this.collection,
     this.replyCount,
     this.staff = const [],
@@ -328,7 +371,9 @@ final class ApiVideoDetail {
   final String? ownerMid;
   final int? likeCount;
   final int? coinCount;
+  final int coinLimit;
   final int? favoriteCount;
+  final int? shareCount;
   final ApiVideoCollection? collection;
   final int? replyCount;
   final List<ApiVideoStaffMember> staff;
@@ -373,6 +418,7 @@ final class ApiPlayInfo {
     this.progressive,
     this.isIntentionallySilent = false,
     this.isPreview = false,
+    this.isDrm = false,
     this.voices = const [],
     this.currentLanguage = '',
     this.productionType = 0,
@@ -390,6 +436,9 @@ final class ApiPlayInfo {
 
   /// Whether all DASH audio variants were explicitly absent in the response.
   final bool isIntentionallySilent;
+
+  /// The playback response explicitly identifies protected media.
+  final bool isDrm;
 
   /// The server supplied only a preview clip, not a complete episode.
   final bool isPreview;

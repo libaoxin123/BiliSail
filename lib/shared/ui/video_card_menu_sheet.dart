@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/presentation/workspace_activity.dart';
 import '../../domain/video.dart';
 import '../../features/video/domain/video_card_interactions.dart';
+import 'bili_theme.dart';
 import 'video_card_interaction_scope.dart';
 
 Future<T?> showVideoCardMenuSheet<T>(
@@ -15,7 +16,7 @@ Future<T?> showVideoCardMenuSheet<T>(
     useSafeArea: true,
     isScrollControlled: true,
     showDragHandle: true,
-    backgroundColor: Theme.of(context).colorScheme.surface,
+    backgroundColor: BiliSurfaces.of(context).popup,
     shape: const RoundedRectangleBorder(
       borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
     ),
@@ -52,6 +53,7 @@ Future<void> showVideoCardWatchLaterMenu(
   BuildContext context,
   VideoId id, {
   bool Function()? isCurrent,
+  VoidCallback? onAdded,
 }) async {
   if (!id.isValid ||
       MediaQuery.sizeOf(context).width >= 600 ||
@@ -90,6 +92,7 @@ Future<void> showVideoCardWatchLaterMenu(
   final result = removing
       ? await toggle.removeWatchLater(id)
       : await toggle.addWatchLater(id);
+  if (result == WatchLaterResult.added) onAdded?.call();
   if (!context.mounted || !current()) return;
   final message = watchLaterResultMessage(result, removing: removing);
   if (message != null) scope.onNotice(context, message);
@@ -102,7 +105,7 @@ String? watchLaterResultMessage(
   WatchLaterResult.added || WatchLaterResult.alreadyAdded => '已加入稍后再看',
   WatchLaterResult.removed => '已取消稍后再看',
   WatchLaterResult.signIn => '请先登录后再操作稍后再看',
-  WatchLaterResult.uncertain => '操作结果暂时无法确认，请在稍后再看列表核对',
+  WatchLaterResult.uncertain => '操作结果暂时无法确认，可刷新稍后再看列表核对或重试',
   WatchLaterResult.failed => removing ? '取消失败，请稍后重试' : '添加失败，请稍后重试',
   WatchLaterResult.busy || WatchLaterResult.cancelled => null,
 };

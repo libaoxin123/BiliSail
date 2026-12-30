@@ -1,8 +1,12 @@
 import '../support/material_tooltip_finder.dart';
+import '../support/memory_settings_repository.dart';
 
+import 'package:bilisail/app/interface_scale.dart';
 import 'package:bilisail/app/shell.dart';
 import 'package:bilisail/app/workspace_navigation.dart';
 import 'package:bilisail/app/theme.dart';
+import 'package:bilisail/features/search/application/search_discovery_controller.dart';
+import 'package:bilisail/features/settings/application/settings_controller.dart';
 import 'package:bilisail/features/settings/domain/app_settings.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
@@ -235,7 +239,7 @@ void main() {
           await show('/');
           final normalSize = tester.getSize(bottom);
           final normal = {
-            for (final section in ['dynamic', 'mine', 'settings'])
+            for (final section in ['featured', 'dynamic', 'mine'])
               section: metrics(section),
           };
           await show('/settings');
@@ -289,7 +293,7 @@ void main() {
         bar.destinations.whereType<NavigationDestination>().map(
           (item) => item.label,
         ),
-        ['首页', '动态', '我的', '设置'],
+        ['首页', '精选', '动态', '我的'],
       );
       expect(find.byKey(const ValueKey('channel-live')), findsOneWidget);
       // Reselecting the current destination is a no-op, even without a router.
@@ -309,7 +313,7 @@ void main() {
             bar.destinations.whereType<NavigationDestination>().map(
               (item) => item.label,
             ),
-            ['首页', '动态', '我的', '设置'],
+            ['首页', '精选', '动态', '我的'],
           );
           expect(find.byKey(const ValueKey('channel-live')), findsOneWidget);
         } else {
@@ -402,7 +406,7 @@ void main() {
   );
 
   testWidgets(
-    'mine keeps channels without common tools',
+    'utility pages share wide search while My shows only its title',
     (tester) async {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetDevicePixelRatio);
@@ -414,6 +418,7 @@ void main() {
         '/history',
         '/downloads',
         '/messages',
+        '/settings',
       ]) {
         await tester.pumpWidget(
           MaterialApp(
@@ -429,13 +434,26 @@ void main() {
         for (final width in [320.0, 390.0, 600.0, 1280.0]) {
           tester.view.physicalSize = Size(width, 800);
           await tester.pumpAndSettle();
+          final utility = const [
+            '/history',
+            '/messages',
+            '/downloads',
+            '/settings',
+          ].contains(location);
+          final tools = utility && width >= 600 ? findsOneWidget : findsNothing;
           expect(
             find.byKey(const ValueKey('workspace-common-tools')),
-            findsNothing,
+            tools,
             reason: '$location width=$width',
           );
-          expect(find.byIcon(Icons.account_circle), findsNothing);
-          expect(find.byKey(const ValueKey('workspace-search')), findsNothing);
+          expect(find.byIcon(Icons.account_circle), tools);
+          expect(find.byKey(const ValueKey('workspace-search')), tools);
+          expect(
+            find.byKey(const ValueKey('workspace-page-title')),
+            width >= 600 && (utility || location == '/me')
+                ? findsOneWidget
+                : findsNothing,
+          );
           if (Uri.parse(location).queryParameters['channel']
               case final channel?) {
             expect(find.byKey(ValueKey('channel-$channel')), findsOneWidget);
@@ -449,7 +467,7 @@ void main() {
             find.byKey(const ValueKey('workspace-bottom-navigation')),
             width < 600 ? findsOneWidget : findsNothing,
           );
-          final hasBack = location == '/history';
+          final hasBack = location == '/history' && width < 600;
           expect(
             find.byKey(const ValueKey('workspace-page-back-header')),
             hasBack ? findsOneWidget : findsNothing,
@@ -731,7 +749,7 @@ void main() {
           bar.destinations.whereType<NavigationDestination>().map(
             (item) => item.label,
           ),
-          ['首页', '动态', '我的', '设置'],
+          ['首页', '精选', '动态', '我的'],
         );
         expect(bar.selectedIndex, 0);
       }
@@ -788,7 +806,7 @@ void main() {
             final navigationHeight = compact
                 ? tester.getSize(navigation).height
                 : 0.0;
-            // Exercise keyboard geometry independently of the compact search route.
+            // Exercise keyboard geometry independently of the search route.
             tester.widget<TextField>(search).controller!.text = '测试草稿';
             await tester.showKeyboard(search);
             await tester.pumpAndSettle();
@@ -862,6 +880,7 @@ void main() {
           final search = find.byKey(const ValueKey('workspace-search'));
           final before = tester.getSize(content).height;
           final navigationHeight = tester.getSize(navigation).height;
+          final barTop = tester.getTopLeft(navigation).dy;
           tester.widget<TextField>(search).controller!.text = '保留草稿';
           await tester.showKeyboard(search);
           tester.view.viewInsets = const FakeViewPadding(bottom: 320);
@@ -874,24 +893,12 @@ void main() {
             expect(tester.getSize(content).height, before);
             expect(navigation.hitTestable(), findsOneWidget);
           } else {
-            expect(tester.getSize(content).height, before + navigationHeight);
+            expect(tester.getSize(content).height, before);
             await tester.pump(const Duration(milliseconds: 60));
+            expect(tester.getSize(content).height, before);
             expect(
-              tester.getSize(content).height,
-              inExclusiveRange(before, before + navigationHeight),
-            );
-            expect(
-              tester
-                  .widget<Opacity>(
-                    find
-                        .ancestor(
-                          of: navigation,
-                          matching: find.byType(Opacity),
-                        )
-                        .first,
-                  )
-                  .opacity,
-              inExclusiveRange(0.0, 1.0),
+              tester.getTopLeft(navigation).dy,
+              inExclusiveRange(barTop, barTop + navigationHeight),
             );
             expect(navigation.hitTestable(), findsNothing);
           }
@@ -921,6 +928,147 @@ void main() {
         variant: TargetPlatformVariant.only(TargetPlatform.android),
       );
     }
+  }
+
+  for (final (location, scale) in [('/', 1.0), ('/search?q=cat', 1.25)]) {
+    testWidgets('wide desktop search at $location fits above the keyboard', (
+      tester,
+    ) async {
+      tester.view.devicePixelRatio = 2;
+      tester.view.physicalSize = const Size(1800, 640);
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [
+            settingsRepositoryProvider.overrideWithValue(
+              MemorySettingsRepository(),
+            ),
+          ],
+          child: InterfaceScale(
+            automaticFactor: scale,
+            child: MaterialApp(
+              home: BiliAppShell(
+                location: location,
+                pageBuilder: (context, tab) => tab.location.path == '/search'
+                    ? WorkspacePageHeader.wrap(context, const SizedBox.expand())
+                    : const SizedBox.expand(),
+                child: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final search = find.byKey(const ValueKey('workspace-search'));
+      final panel = find.byKey(const ValueKey('search-discovery-panel'));
+      final discovery = ProviderScope.containerOf(tester.element(search))
+          .read(searchDiscoveryControllerProvider.notifier);
+      for (var index = 0; index < 10; index++) {
+        await discovery.remember('历史搜索 $index');
+      }
+      await tester.tap(search);
+      await tester.pumpAndSettle();
+      final focus = tester.widget<TextField>(search).focusNode!;
+      final keyboardTop = tester.getRect(search).bottom + 76;
+
+      tester.view.viewInsets = FakeViewPadding(bottom: (320 - keyboardTop) * 2);
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      expect(
+        tester.getRect(panel).top,
+        greaterThan(tester.getRect(search).bottom),
+      );
+      expect(tester.getRect(panel).bottom, lessThanOrEqualTo(keyboardTop));
+      expect(panel.hitTestable(), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      final shortKeyboardTop = tester.getRect(search).bottom + 16 * scale;
+      tester.view.viewInsets = FakeViewPadding(
+        bottom: (320 - shortKeyboardTop) * 2,
+      );
+      await tester.pumpAndSettle();
+      expect(panel.hitTestable(), findsNothing);
+      expect(search.hitTestable(), findsOneWidget);
+      expect(focus.hasFocus, isTrue);
+      expect(tester.testTextInput.isVisible, isTrue);
+      expect(tester.takeException(), isNull);
+      tester.testTextInput.enterText('继续输入');
+      await tester.pumpAndSettle();
+      expect(tester.widget<TextField>(search).controller?.text, '继续输入');
+
+      tester.view.resetViewInsets();
+      await tester.pumpAndSettle();
+      expect(panel.hitTestable(), findsOneWidget);
+      expect(focus.hasFocus, isTrue);
+      expect(tester.takeException(), isNull);
+    }, variant: TargetPlatformVariant.only(TargetPlatform.windows));
+  }
+
+  for (final location in ['/', '/search?q=cat']) {
+    testWidgets(
+      'wide mobile search at $location opens a dedicated page',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(900, 320);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          ProviderScope(
+            child: MaterialApp(
+              home: BiliAppShell(
+                location: location,
+                pageBuilder: (context, tab) {
+                  const page = SizedBox.expand(key: ValueKey('workspace-page'));
+                  return tab.location.path == '/search'
+                      ? WorkspacePageHeader.wrap(context, page)
+                      : page;
+                },
+                child: const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final workspacePage = find.byKey(const ValueKey('workspace-page'));
+        final originalPage = tester.element(workspacePage);
+        final search = find.byKey(const ValueKey('workspace-search'));
+        final entry = tester.widget<TextField>(search);
+        await tester.tap(search);
+        await tester.pumpAndSettle();
+
+        final input = find.byKey(const ValueKey('search-page-input'));
+        final editor = tester.widget<EditableText>(
+          find.descendant(of: input, matching: find.byType(EditableText)),
+        );
+        expect(
+          editor.controller.text,
+          Uri.parse(location).queryParameters['q'] ?? '',
+        );
+        expect(editor.focusNode.hasFocus, isTrue);
+        expect(entry.focusNode!.hasFocus, isFalse);
+        expect(tester.testTextInput.isVisible, isTrue);
+
+        tester.view.viewInsets = const FakeViewPadding(bottom: 210);
+        await tester.pumpAndSettle();
+        final panel = find.byKey(const ValueKey('search-discovery-panel'));
+        expect(tester.getRect(panel).bottom, lessThanOrEqualTo(110));
+        expect(editor.focusNode.hasFocus, isTrue);
+        tester.testTextInput.enterText('继续输入');
+        await tester.pumpAndSettle();
+        expect(editor.controller.text, '继续输入');
+
+        tester.view.resetViewInsets();
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+        expect(input, findsNothing);
+        expect(tester.element(workspacePage), same(originalPage));
+        expect(tester.widget<TextField>(search).controller!.text, '继续输入');
+        expect(tester.takeException(), isNull);
+      },
+      variant: TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
   }
 
   testWidgets('keyboard height changes retain active and hidden page widgets', (
@@ -988,10 +1136,8 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          for (final channel in channelsForSection(
-            WorkspaceSection.home,
-            compact: width < 600,
-          )) {
+          final navigation = HomeNavigation(compact: width < 600);
+          for (final channel in navigation.channels(WorkspaceSection.home)) {
             final tab = find.byKey(ValueKey('channel-${channel.name}'));
             final label = find.descendant(
               of: find.descendant(of: tab, matching: find.text(channel.label)),
@@ -1021,7 +1167,7 @@ void main() {
   }
   for (final mode in WorkspaceNavigationMode.values) {
     testWidgets(
-      'messages hide home navigation and common tools across resizing in $mode',
+      'messages switch to a single wide header across resizing in $mode',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
@@ -1044,21 +1190,31 @@ void main() {
             find.byKey(const ValueKey('home-channel-strip')),
             findsNothing,
           );
-          expect(find.byIcon(Icons.account_circle), findsNothing);
-          expect(find.byKey(const ValueKey('workspace-search')), findsNothing);
+          final tools = width >= 600 ? findsOneWidget : findsNothing;
+          expect(find.byIcon(Icons.account_circle), tools);
+          expect(find.byKey(const ValueKey('workspace-search')), tools);
+          final header = find.byKey(
+            const ValueKey('workspace-integrated-header'),
+          );
+          expect(header, tools);
+          expect(
+            find.descendant(of: header, matching: find.text('我的消息')),
+            tools,
+          );
           expect(findMaterialTooltip('观看历史'), findsNothing);
           expect(
             find.byKey(const ValueKey('workspace-bottom-navigation')),
             width < 600 ? findsOneWidget : findsNothing,
           );
           final tabs = find.byKey(const ValueKey('workspace-tabs-toolbar'));
-          final sidebarToolbar = find.byKey(
-            const ValueKey('workspace-sidebar-toolbar'),
+          expect(
+            find.byKey(const ValueKey('workspace-sidebar-toolbar')),
+            findsNothing,
           );
-          final headerBottom = tabs.evaluate().isNotEmpty
+          final headerBottom = width >= 600
+              ? tester.getBottomLeft(header).dy
+              : tabs.evaluate().isNotEmpty
               ? tester.getBottomLeft(tabs).dy
-              : sidebarToolbar.evaluate().isNotEmpty
-              ? tester.getBottomLeft(sidebarToolbar).dy
               : 0;
           final pageBack = find.byKey(
             const ValueKey('workspace-page-back-header'),
@@ -1068,7 +1224,7 @@ void main() {
               : tester.getSize(pageBack).height;
           expect(
             tester.getTopLeft(find.byKey(const ValueKey('message-content'))).dy,
-            headerBottom + pageBackHeight + (width >= 600 ? 12 : 0),
+            headerBottom + pageBackHeight,
           );
           expect(tester.takeException(), isNull, reason: 'window width $width');
         }

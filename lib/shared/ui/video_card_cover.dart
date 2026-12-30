@@ -27,6 +27,7 @@ class VideoCardCover extends StatefulWidget {
     this.borderRadius = 6,
     this.hovered,
     this.showWatchLaterButton = true,
+    this.onWatchLaterAdded,
   });
   final VideoSummary video;
   final Widget child;
@@ -35,6 +36,7 @@ class VideoCardCover extends StatefulWidget {
   final double borderRadius;
   final bool? hovered;
   final bool showWatchLaterButton;
+  final VoidCallback? onWatchLaterAdded;
   @override
   State<VideoCardCover> createState() => _VideoCardCoverState();
 }
@@ -160,6 +162,7 @@ class _VideoCardCoverState extends State<VideoCardCover> {
     final generation = ++_writeGeneration;
     setState(() => _busy = true);
     final interactions = scope.interactions;
+    final onAdded = widget.onWatchLaterAdded;
     final remove =
         interactions.isAdded(widget.video.id) &&
         interactions is VideoCardWatchLaterToggle;
@@ -168,6 +171,8 @@ class _VideoCardCoverState extends State<VideoCardCover> {
             widget.video.id,
           )
         : await interactions.addWatchLater(widget.video.id);
+    // The owner can outlive this row while the write is in flight.
+    if (result == WatchLaterResult.added) onAdded?.call();
     if (!mounted ||
         generation != _writeGeneration ||
         scope.interactions != _scope?.interactions) {
@@ -207,7 +212,6 @@ class _VideoCardCoverState extends State<VideoCardCover> {
       scope?.interactions,
       scope?.hoverPlaybackEnabled,
       showAction ? scope.interactions.isAdded(widget.video.id) : null,
-      showAction ? scope.interactions.isUncertain(widget.video.id) : null,
       reduceMotion,
       Theme.of(context),
     );
@@ -288,8 +292,6 @@ class _VideoCardCoverState extends State<VideoCardCover> {
         : null;
     final busy = _busy || (toggle?.isWatchLaterBusy(widget.video.id) ?? false);
     final added = _scope?.interactions.isAdded(widget.video.id) ?? false;
-    final uncertain =
-        _scope?.interactions.isUncertain(widget.video.id) ?? false;
     return GestureDetector(
       // Disabled add actions still consume primary and middle clicks.
       onTap: () {},
@@ -300,8 +302,6 @@ class _VideoCardCoverState extends State<VideoCardCover> {
             ? toggle != null
                   ? '取消稍后再看'
                   : '已加入稍后再看'
-            : uncertain
-            ? '请在稍后再看列表核对操作结果'
             : '添加稍后再看',
         child: Material(
           color: const Color(0x99000000),
@@ -309,9 +309,7 @@ class _VideoCardCoverState extends State<VideoCardCover> {
           child: InkWell(
             key: const ValueKey('video-card-watch-later'),
             borderRadius: BorderRadius.circular(5),
-            onTap: busy || (added && toggle == null) || uncertain
-                ? null
-                : _watchLater,
+            onTap: busy || (added && toggle == null) ? null : _watchLater,
             child: SizedBox(
               width: 30,
               height: 30,

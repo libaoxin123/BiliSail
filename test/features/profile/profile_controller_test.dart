@@ -1,10 +1,13 @@
+import 'package:bilisail/shared/ui/workspace_link.dart';
 import 'package:bilisail/features/video/application/video_author_controller.dart';
 
 import '../../support/follow_repository_fake.dart';
+import '../../support/memory_settings_repository.dart';
 
 import 'dart:async';
 
 import 'package:bilisail/domain/app_failure.dart';
+import 'package:bilisail/domain/content_filter.dart';
 import 'package:bilisail/domain/dynamic_post.dart';
 import 'package:bilisail/core/platform/external_links.dart';
 
@@ -14,6 +17,7 @@ import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/live/domain/live_room.dart';
 import 'package:bilisail/features/auth/application/auth_controller.dart';
 import 'package:bilisail/features/auth/domain/auth_repository.dart';
+import 'package:bilisail/features/settings/application/settings_controller.dart';
 import 'package:bilisail/features/profile/application/profile_controller.dart';
 import 'package:bilisail/features/profile/domain/profile_repository.dart';
 import 'package:bilisail/features/profile/presentation/profile_screen.dart';
@@ -43,6 +47,9 @@ void main() {
       overrides: [
         videoAuthorRepositoryProvider.overrideWithValue(FollowRepositoryFake()),
         profileRepositoryProvider.overrideWithValue(repo),
+        settingsRepositoryProvider.overrideWithValue(
+          MemorySettingsRepository(),
+        ),
         authRepositoryProvider.overrideWithValue(auth),
       ],
     );
@@ -54,6 +61,75 @@ void main() {
     container.dispose();
     auth.stream.close();
   });
+  testWidgets(
+    'space filters posts, keeps its cursor and restores retained rows',
+    (tester) async {
+      final settings = container.read(settingsControllerProvider.notifier);
+      // This container and its write queue are initialized outside fake time.
+      await tester.runAsync(
+        () => settings.update(
+          (s) => s.copyWith(dynamicFilter: ContentFilter(blockGoods: true)),
+        ),
+      );
+      for (var i = 1; i <= 3; i++) {
+        repo.items = [
+          ProfileEntry(
+            id: '$i',
+            kind: ProfileEntryKind.dynamic,
+            title: '',
+            dynamicPost: DynamicPost(id: '$i', text: '动态$i', hasGoods: true),
+          ),
+        ];
+        await controller.load(targetSection: ProfileSection.dynamics);
+      }
+      controller.select(ProfileSection.dynamics);
+      expect(state().current.cursor, '3');
+      expect(controller.dynamicPagingPaused, isTrue);
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: const MaterialApp(
+            home: Scaffold(
+              body: ProfileScreen(
+                id: id,
+                initialSection: ProfileSection.dynamics,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已过滤当前列表中的全部动态'), findsOneWidget);
+      expect(find.text('加载更多动态'), findsOneWidget);
+      repo.hasMore = false;
+      repo.items = [
+        ProfileEntry(
+          id: '4',
+          kind: ProfileEntryKind.dynamic,
+          title: '',
+          dynamicPost: DynamicPost(id: '4', text: '保留动态'),
+        ),
+      ];
+      await tester.tap(find.text('加载更多动态'));
+      await tester.pumpAndSettle();
+      expect(find.text('保留动态'), findsOneWidget);
+      final reads = repo.listReads;
+      await tester.runAsync(() async {
+        await settings.resetToDefaults();
+        await container.pump();
+      });
+      expect(state().current.items.map((entry) => entry.id), [
+        '1',
+        '2',
+        '3',
+        '4',
+      ]);
+      await tester.pumpAndSettle();
+      expect(find.text('动态1'), findsOneWidget);
+      expect(repo.listReads, reads);
+    },
+  );
+
   testWidgets('space dynamic and forwarded live cards open the room callback', (
     tester,
   ) async {
@@ -80,7 +156,12 @@ void main() {
           container: container,
           child: ProviderScope(
             overrides: [
-              externalLinkOpenerProvider.overrideWithValue((uri) async {
+              workspaceContentLinksProvider.overrideWithValue(
+                WorkspaceContentLinks((location) {
+                  opened.add(RoomId(Uri.parse(location).pathSegments.last));
+                }),
+              ),
+              webLinkOpenerProvider.overrideWithValue((uri) async {
                 browser.add(uri);
                 return true;
               }),
@@ -90,7 +171,6 @@ void main() {
                 body: ProfileScreen(
                   id: id,
                   initialSection: ProfileSection.dynamics,
-                  onOpenLiveRoom: opened.add,
                 ),
               ),
             ),
@@ -206,6 +286,59 @@ void main() {
     await pagination;
     expect(state().current.items, isEmpty);
   });
+  test(
+    'collection sorting restarts paging and ignores the old order',
+    () async {
+      const original = ProfileCollectionOrder.original;
+      const reversed = ProfileCollectionOrder.reversed;
+      controller.openCollection(
+        const ProfileEntry(
+          id: 'season:1',
+          kind: ProfileEntryKind.collection,
+          title: '测试合集',
+          collection: ProfileCollectionId('1', isSeries: false),
+        ),
+      );
+      await Future<void>.delayed(Duration.zero);
+      final pending = repo.pending = Completer<ProfilePage>();
+      final oldPage = controller.load();
+      final oldRead = repo.read;
+      repo.pending = null;
+      const first = ProfileEntry(
+        id: 'first',
+        kind: ProfileEntryKind.video,
+        title: '新顺序首屏',
+      );
+      repo.items = const [first];
+
+      controller.sortCollection(reversed);
+      await Future<void>.delayed(Duration.zero);
+      expect(oldRead?.isCancelled, isTrue);
+      expect(state().collectionOrder, reversed);
+      expect(state().current.page, 1);
+      expect(state().current.items, [first]);
+      pending.complete(const ProfilePage(items: [entry], hasMore: false));
+      await oldPage;
+      expect(state().current.items, [first]);
+      expect(state().current.hasMore, isTrue);
+
+      const second = ProfileEntry(
+        id: 'second',
+        kind: ProfileEntryKind.video,
+        title: '新顺序续页',
+      );
+      repo.items = const [second];
+      await controller.load();
+      controller.sortCollection(reversed);
+      expect(state().current.items, [first, second]);
+      expect(repo.collectionReads, [
+        (1, original.name),
+        (2, original.name),
+        (1, reversed.name),
+        (2, reversed.name),
+      ]);
+    },
+  );
   test('new sort and search supersede old query response', () async {
     final pending = Completer<ProfilePage>();
     repo.pending = pending;
@@ -684,6 +817,7 @@ class _Repo implements ProfileRepository, ProfileDetailsRepository {
 
   int epoch = 0;
   int listReads = 0;
+  final collectionReads = <(int, String)>[];
   bool isHidden = false;
   bool hasMore = true;
   List<ProfileEntry> items = const [entry];
@@ -722,6 +856,7 @@ class _Repo implements ProfileRepository, ProfileDetailsRepository {
   }) async {
     listReads++;
     this.collection = collection;
+    if (collection != null) collectionReads.add((page, order));
     read = cancellation;
     this.keyword = keyword;
     if (failure case final error?) throw error;

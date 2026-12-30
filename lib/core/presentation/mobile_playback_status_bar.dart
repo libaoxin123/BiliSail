@@ -11,11 +11,17 @@ class MobilePlaybackStatusBar extends StatefulWidget {
     required this.enabled,
     required this.builder,
     this.fullScreenVideo = false,
+    this.visibleStatusBarPixels,
+    this.androidMultiWindow = false,
+    this.compactDisplayOnly = true,
   });
 
   final bool enabled;
   final WidgetBuilder builder;
   final bool fullScreenVideo;
+  final double? visibleStatusBarPixels;
+  final bool androidMultiWindow;
+  final bool compactDisplayOnly;
 
   @override
   State<MobilePlaybackStatusBar> createState() =>
@@ -62,38 +68,74 @@ class _MobilePlaybackStatusBarState extends State<MobilePlaybackStatusBar>
 
   @override
   Widget build(BuildContext context) {
-    final platform = Theme.of(context).platform;
-    final padding = MediaQuery.paddingOf(context);
-    final child = widget.builder(context);
-    if (!widget.enabled || !WindowSizePolicy.isMobile(platform)) {
-      return child;
+    final theme = Theme.of(context);
+    final platform = theme.platform;
+    var top = MediaQuery.paddingOf(context).top;
+    Widget child = widget.builder(context);
+    final usePlaybackStyle =
+        widget.enabled && (!widget.compactDisplayOnly || _compactDisplay);
+    if (!WindowSizePolicy.isMobile(platform)) return child;
+    // The listening and error headers use SafeArea, while the video toolbar
+    // reads padding directly. Give all of them the same inset without moving
+    // the picture or replacing the subtree when the bar disappears.
+    final pixels = widget.visibleStatusBarPixels;
+    if (platform == TargetPlatform.iOS && pixels != null) {
+      final media = MediaQuery.of(context);
+      final height = pixels / media.devicePixelRatio;
+      var adjusted = media;
+      if (height > top) {
+        top = height;
+        adjusted = media.copyWith(
+          padding: media.padding.copyWith(top: top),
+          viewPadding: media.viewPadding.top < top
+              ? media.viewPadding.copyWith(top: top)
+              : media.viewPadding,
+        );
+      }
+      child = MediaQuery(data: adjusted, child: child);
     }
-    // iOS can report a top inset in landscape fullscreen. Keep the status
-    // style while letting the video and danmaku paint to the top edge.
-    final paintBackground =
-        !widget.fullScreenVideo ||
-        platform != TargetPlatform.iOS ||
-        MediaQuery.orientationOf(context) != Orientation.landscape;
+    // A floating Android window can retain a caption inset even in immersive
+    // mode. Keep the style and control insets without covering the picture.
+    final edgeToEdgeVideo =
+        widget.fullScreenVideo &&
+        switch (platform) {
+          TargetPlatform.android => widget.androidMultiWindow,
+          TargetPlatform.iOS =>
+            MediaQuery.orientationOf(context) == Orientation.landscape,
+          _ => false,
+        };
+    final paintBackground = usePlaybackStyle && !edgeToEdgeVideo;
+    // iOS keeps the last style when the top sample has no annotation.
+    // Fullscreen video also has a dark backdrop on an iPad. Keep the
+    // tablet's normal themed status area for browsing and inline playback.
+    final lightIcons =
+        usePlaybackStyle ||
+        (platform == TargetPlatform.iOS &&
+            widget.enabled &&
+            widget.fullScreenVideo);
+    final style = lightIcons
+        ? const SystemUiOverlayStyle(
+            statusBarColor: Colors.transparent,
+            statusBarIconBrightness: Brightness.light,
+            statusBarBrightness: Brightness.dark,
+            systemStatusBarContrastEnforced: false,
+          )
+        : SystemUiOverlayStyle(statusBarBrightness: theme.brightness);
     return Stack(
       fit: StackFit.expand,
       children: [
         child,
-        if (_compactDisplay)
+        if (usePlaybackStyle || platform == TargetPlatform.iOS)
           Positioned(
             left: 0,
             right: 0,
             top: 0,
             // Hidden bars report zero padding. Keep the style at the top sample
             // point so showing them during rotation cannot restore dark icons.
-            height: padding.top > 0 ? padding.top : 1,
+            height: top > 0 ? top : 1,
             child: IgnorePointer(
               child: AnnotatedRegion<SystemUiOverlayStyle>(
-                value: const SystemUiOverlayStyle(
-                  statusBarColor: Colors.transparent,
-                  statusBarIconBrightness: Brightness.light,
-                  statusBarBrightness: Brightness.dark,
-                  systemStatusBarContrastEnforced: false,
-                ),
+                value: style,
                 child: paintBackground
                     ? const ColoredBox(color: Colors.black)
                     : const SizedBox.expand(),

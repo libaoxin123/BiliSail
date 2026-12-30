@@ -2,6 +2,8 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 
+import '../../core/presentation/television_scope.dart';
+import 'app_transitions.dart';
 import 'smooth_scroll_behavior.dart';
 
 /// Compact content filters share a text-only row, independent of page tabs.
@@ -14,6 +16,7 @@ class ContentSectionTabs<T extends Object> extends StatefulWidget {
     this.itemKey,
     this.scrollKey,
     this.wrap = false,
+    this.centerSelection = false,
   });
 
   final List<(T, String)> entries;
@@ -22,6 +25,9 @@ class ContentSectionTabs<T extends Object> extends StatefulWidget {
   final Key Function(T)? itemKey;
   final Key? scrollKey;
   final bool wrap;
+
+  /// Keep neighboring dates visible on either side of a calendar selection.
+  final bool centerSelection;
 
   @override
   State<ContentSectionTabs<T>> createState() => _ContentSectionTabsState<T>();
@@ -32,6 +38,7 @@ class _ContentSectionTabsState<T extends Object>
   final _scrollController = ScrollController();
   final _itemKeys = <T, GlobalKey>{};
   bool _revealPending = false;
+  T? _focused;
   double? _viewportWidth;
 
   void _revealSelection() {
@@ -40,7 +47,7 @@ class _ContentSectionTabsState<T extends Object>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _revealPending = false;
       if (!mounted || !_scrollController.hasClients) return;
-      final target = _itemKeys[widget.value]?.currentContext
+      final target = _itemKeys[_focused ?? widget.value]?.currentContext
           ?.findRenderObject();
       final position = _scrollController.position;
       if (target is! RenderBox ||
@@ -51,9 +58,11 @@ class _ContentSectionTabsState<T extends Object>
       final viewport = RenderAbstractViewport.of(target);
       final leading = viewport.getOffsetToReveal(target, 0).offset;
       final trailing = viewport.getOffsetToReveal(target, 1).offset;
-      // Move only this horizontal viewport, and only enough to reveal the tab.
+      // Move only this horizontal viewport. Most rows only reveal the tab.
       // Data rebuilds must leave the user's manual wheel position untouched.
-      final requiredOffset = trailing > leading
+      final requiredOffset = widget.centerSelection
+          ? (leading + trailing) / 2
+          : trailing > leading
           ? leading
           : position.pixels.clamp(trailing, leading);
       final offset = requiredOffset.clamp(
@@ -75,6 +84,7 @@ class _ContentSectionTabsState<T extends Object>
   void didUpdateWidget(ContentSectionTabs<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.value != widget.value ||
+        oldWidget.centerSelection != widget.centerSelection ||
         oldWidget.wrap != widget.wrap ||
         !listEquals(oldWidget.entries, widget.entries)) {
       _revealSelection();
@@ -84,6 +94,18 @@ class _ContentSectionTabsState<T extends Object>
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final tv = TelevisionScope.active(context);
+    // Visibility and motion preferences only affect button paint. Listening
+    // here would also call _revealSelection on a retained row's reactivation.
+    return Builder(
+      builder: (context) =>
+          _buttons(theme, tv, AppTransitionScope.durationOf(context)),
+    );
+  }
+
+  Widget _buttons(ThemeData theme, bool tv, Duration duration) {
+    final rowHeight = tv ? 52.0 : 44.0;
+    if (!tv || !widget.entries.any((e) => e.$1 == _focused)) _focused = null;
     final colors = theme.colorScheme;
     final ids = widget.entries.map((entry) => entry.$1).toSet();
     _itemKeys.removeWhere((id, _) => !ids.contains(id));
@@ -96,21 +118,42 @@ class _ContentSectionTabsState<T extends Object>
             selected: widget.value == id,
             child: TextButton(
               key: widget.itemKey?.call(id),
+              onFocusChange: tv
+                  ? (hasFocus) {
+                      if (hasFocus) {
+                        _focused = id;
+                        _revealSelection();
+                      } else if (_focused == id) {
+                        _focused = null;
+                      }
+                    }
+                  : null,
               style:
                   TextButton.styleFrom(
                     foregroundColor: widget.value == id
                         ? colors.primary
                         : colors.onSurfaceVariant,
-                    minimumSize: const Size(0, 36),
+                    minimumSize: tv ? const Size(48, 48) : const Size(0, 36),
                     padding: const EdgeInsets.symmetric(horizontal: 12),
                     textStyle: theme.textTheme.labelLarge?.copyWith(
-                      fontSize: 13,
+                      fontSize: tv ? 16 : 13,
                     ),
                     shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(10),
                     ),
                     tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                   ).copyWith(
+                    animationDuration: duration,
+                    side: tv
+                        ? WidgetStateProperty.resolveWith(
+                            (states) => BorderSide(
+                              width: 3,
+                              color: states.contains(WidgetState.focused)
+                                  ? colors.primary
+                                  : Colors.transparent,
+                            ),
+                          )
+                        : null,
                     backgroundColor: WidgetStateProperty.resolveWith(
                       (states) =>
                           states.contains(WidgetState.hovered) ||
@@ -134,7 +177,7 @@ class _ContentSectionTabsState<T extends Object>
     ];
     return SizedBox(
       width: double.infinity,
-      height: widget.wrap ? null : 44,
+      height: widget.wrap ? null : rowHeight,
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 12),
         child: LayoutBuilder(
@@ -144,9 +187,16 @@ class _ContentSectionTabsState<T extends Object>
               _revealSelection();
             }
             if (widget.wrap) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(vertical: 4),
-                child: Wrap(runSpacing: 4, children: tabs),
+              // Match the scrolling row's center even when density or text
+              // scaling changes the intrinsic button height.
+              return Wrap(
+                children: [
+                  for (final tab in tabs)
+                    SizedBox(
+                      height: rowHeight,
+                      child: Center(widthFactor: 1, child: tab),
+                    ),
+                ],
               );
             }
             return ScrollConfiguration(

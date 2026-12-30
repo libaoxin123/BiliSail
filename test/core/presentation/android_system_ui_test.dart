@@ -100,14 +100,15 @@ void main() {
     expectStyle(Brightness.dark);
   }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
-  for (final (size, dark) in [
-    (const Size(390, 844), false),
-    (const Size(390, 844), true),
-    (const Size(900, 600), false),
-    (const Size(900, 600), true),
+  for (final (size, name, theme) in [
+    for (final size in const [Size(390, 844), Size(900, 600)]) ...[
+      (size, 'light', BiliTheme.light()),
+      (size, 'dark', BiliTheme.dark()),
+      (size, 'neutral gray', BiliTheme.dark(neutral: true)),
+    ],
   ]) {
     testWidgets(
-      'Android gesture inset matches the surface at $size, dark=$dark',
+      'Android gesture inset matches the bottom bar or wide workspace at $size, $name',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = size;
@@ -116,7 +117,6 @@ void main() {
         tester.view.viewPadding = const FakeViewPadding(bottom: 24);
         addTearDown(tester.view.reset);
         addTearDown(tester.view.display.resetSize);
-        final theme = dark ? BiliTheme.dark() : BiliTheme.light();
         final boundary = GlobalKey();
         await tester.pumpWidget(
           RepaintBoundary(
@@ -136,7 +136,13 @@ void main() {
           const ValueKey('workspace-bottom-navigation'),
         );
         if (size.width < 600) {
-          expect(tester.getRect(navigation).bottom, size.height - 24);
+          expect(tester.getRect(navigation).bottom, size.height);
+          expect(
+            tester
+                .getRect(find.byKey(const ValueKey('workspace-bottom-home')))
+                .bottom,
+            size.height - 24,
+          );
         } else {
           expect(navigation, findsNothing);
         }
@@ -163,7 +169,17 @@ void main() {
         }
 
         final bottom = size.height.toInt() - 1;
-        expect(pixel(1, bottom), theme.colorScheme.surface);
+        final center = tester.getCenter(find.byKey(const ValueKey('content')));
+        expect(
+          pixel(center.dx.floor(), center.dy.floor()),
+          theme.colorScheme.surface,
+        );
+        expect(
+          pixel(1, bottom),
+          size.width < 600
+              ? theme.navigationBarTheme.backgroundColor
+              : theme.scaffoldBackgroundColor,
+        );
         expect(pixel(1, bottom), pixel(1, bottom - 24));
       },
       variant: TargetPlatformVariant.only(TargetPlatform.android),

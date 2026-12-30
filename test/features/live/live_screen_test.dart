@@ -1,9 +1,13 @@
+import 'package:bilisail/core/presentation/television_playback_scope.dart';
+import 'package:flutter/services.dart';
+
 import '../../support/playback_layout_session_fake.dart';
 
 import 'package:bilisail/features/playback/application/playback_session.dart';
 import 'package:bili_player/bili_player.dart' show VideoDimensions;
 
 import '../../support/material_tooltip_finder.dart';
+import '../../support/playback_info_finder.dart';
 
 import 'dart:async';
 
@@ -22,6 +26,8 @@ import 'package:bilisail/features/live/presentation/live_chat_bubble.dart';
 import 'package:bilisail/features/live/presentation/live_player_danmaku.dart';
 import 'package:bilisail/features/live/presentation/live_room_header.dart';
 import 'package:bilisail/features/live/presentation/live_super_chat_card.dart';
+import 'package:bilisail/features/settings/application/settings_controller.dart';
+import 'package:bilisail/shared/ui/playback_sidebar_toggle.dart';
 import 'package:bilisail/shared/ui/responsive_layout_scope.dart';
 import 'package:bilisail/shared/ui/smooth_scroll_behavior.dart';
 import 'package:bilisail/shared/ui/paging_tab_strip.dart';
@@ -30,6 +36,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+
+import '../../support/memory_settings_repository.dart';
 
 const room = LiveRoom(
   id: RoomId('12'),
@@ -150,42 +158,217 @@ void main() {
     ]);
   }
 
+  testWidgets(
+    'TV history freezes a keyed window and OK resumes live messages',
+    (tester) async {
+      final shown = ValueNotifier(false);
+      addTearDown(shown.dispose);
+      await tester.binding.setSurfaceSize(const Size(960, 540));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            home: Scaffold(
+              body: ValueListenableBuilder(
+                valueListenable: shown,
+                builder: (context, value, child) => TelevisionPlaybackScope(
+                  openPanel: () {},
+                  toggleDetails: () => shown.value = !value,
+                  showingDetails: value,
+                  child: child!,
+                ),
+                child: LiveScreen(
+                  roomId: '12',
+                  playerBuilder: (_, _, _) => const _PlayerProbe(),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final player = tester.state(find.byType(_PlayerProbe));
+      final actions = tester.widget<TelevisionPlaybackActions>(
+        find.byType(TelevisionPlaybackActions),
+      );
+      expect(actions.blocked, isFalse);
+      actions.openChat!();
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<TelevisionPlaybackActions>(
+              find.byType(TelevisionPlaybackActions),
+            )
+            .blocked,
+        isTrue,
+      );
+      receiveMessages(0, 50);
+      await tester.pumpAndSettle();
+      final position = chatPosition(tester);
+      expect(position.extentAfter, 0);
+      final history = FocusManager.instance.primaryFocus;
+      expect(history?.debugLabel, 'TV chat history');
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      final offset = position.pixels;
+      expect(position.extentAfter, greaterThan(0));
+      final rows = tester
+          .widgetList<LiveChatBubble>(find.byType(LiveChatBubble))
+          .map((b) => b.key)
+          .toList();
+      receiveMessages(50, LiveController.maxChatMessages);
+      await tester.pumpAndSettle();
+      expect(position.pixels, offset);
+      expect(
+        tester
+            .widgetList<LiveChatBubble>(find.byType(LiveChatBubble))
+            .map((b) => b.key),
+        rows,
+      );
+      expect(FocusManager.instance.primaryFocus, same(history));
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(position.extentAfter, 0);
+      expect(tester.state(find.byType(_PlayerProbe)), same(player));
+      expect(realtime.opens, 1);
+      shown.value = false;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-chat-list')), findsNothing);
+      expect(tester.state(find.byType(_PlayerProbe)), same(player));
+    },
+  );
+
   testWidgets('sidebar toggle follows the live split layout breakpoint', (
     tester,
   ) async {
-    await showPage(tester, width: 390);
+    await showPage(
+      tester,
+      width: 390,
+      playerBuilder: (_, _, _) =>
+          const PlaybackInfoPlaceholder(child: _PlayerProbe()),
+    );
     await tester.pumpAndSettle();
     final player = tester.state(find.byType(_PlayerProbe));
-    expect(findMaterialTooltip('收起直播信息'), findsNothing);
+    final collapseEdge = findMaterialTooltip('收起右侧信息栏');
+    final expandEdge = findMaterialTooltip('展开右侧信息栏');
+    expect(collapseEdge, findsNothing);
+    expect(findPlaybackInfo('收起直播信息'), findsOneWidget);
     expect(find.byKey(const ValueKey('live-chat-list')), findsOneWidget);
     for (final width in [999.0, 1000.0, 1280.0, 390.0, 1000.0]) {
       await tester.binding.setSurfaceSize(Size(width, 800));
       await tester.pumpAndSettle();
       expect(
-        findMaterialTooltip('收起直播信息'),
+        collapseEdge.hitTestable(),
         width >= 1000 ? findsOneWidget : findsNothing,
       );
+      expect(findPlaybackInfo('收起直播信息'), findsOneWidget);
       expect(find.byKey(const ValueKey('live-chat-list')), findsOneWidget);
       expect(tester.state(find.byType(_PlayerProbe)), same(player));
     }
-    await tester.tap(findMaterialTooltip('收起直播信息'));
+    await tester.tap(collapseEdge);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('live-chat-list')), findsNothing);
     await tester.binding.setSurfaceSize(const Size(999, 800));
     await tester.pumpAndSettle();
-    expect(findMaterialTooltip('展开直播信息'), findsNothing);
+    expect(expandEdge, findsNothing);
+    expect(findPlaybackInfo('展开直播信息'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-chat-list')), findsNothing);
+    expect(tester.getSize(find.byType(_PlayerProbe)), const Size(999, 800));
+    togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
+    await tester.pumpAndSettle();
     expect(
       find.byKey(const ValueKey('live-chat-list')).hitTestable(),
       findsOneWidget,
     );
+    togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
+    await tester.pumpAndSettle();
     await tester.binding.setSurfaceSize(const Size(1000, 800));
     await tester.pumpAndSettle();
-    await tester.tap(findMaterialTooltip('展开直播信息'));
+    await tester.tap(expandEdge);
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey('live-chat-list')), findsOneWidget);
     expect(tester.state(find.byType(_PlayerProbe)), same(player));
     expect(tester.takeException(), isNull);
   });
+
+  for (final disableAnimations in [false, true]) {
+    testWidgets(
+      'stacked live info transition (reduced motion: $disableAnimations)',
+      (tester) async {
+        await showPage(
+          tester,
+          width: 390,
+          disableAnimations: disableAnimations,
+        );
+        await tester.pumpAndSettle();
+        final player = find.byType(_PlayerProbe);
+        final playerState = tester.state(player);
+        final chat = find.byKey(const ValueKey('live-chat-list'));
+        final position = chatPosition(tester);
+        final viewport = position.viewportDimension;
+        final shownHeight = tester.getSize(player).height;
+        final panel = find.byType(LiveRoomHeader);
+        final opacity = find
+            .ancestor(of: panel, matching: find.byType(Opacity))
+            .first;
+
+        togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
+        await tester.pump();
+        if (disableAnimations) {
+          expect(tester.getSize(player).height, 800);
+          expect(chat, findsNothing);
+        } else {
+          await tester.pump(const Duration(milliseconds: 110));
+          final closingHeight = tester.getSize(player).height;
+          expect(closingHeight, inExclusiveRange(shownHeight, 800));
+          expect(tester.getTopLeft(panel).dy, closingHeight);
+          expect(
+            tester.widget<Opacity>(opacity).opacity,
+            inExclusiveRange(0, 1),
+          );
+          expect(chat.hitTestable(), findsNothing);
+          expect(position.viewportDimension, viewport);
+
+          togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
+          await tester.pump();
+          expect(tester.getSize(player).height, closeTo(closingHeight, .01));
+          await tester.pump(const Duration(milliseconds: 55));
+          expect(
+            tester.getSize(player).height,
+            inExclusiveRange(shownHeight, closingHeight),
+          );
+          await tester.pumpAndSettle();
+          expect(tester.getSize(player).height, shownHeight);
+
+          togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
+          await tester.pumpAndSettle();
+          expect(tester.getSize(player).height, 800);
+          expect(chat, findsNothing);
+        }
+
+        togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
+        await tester.pump();
+        if (disableAnimations) {
+          expect(tester.getSize(player).height, shownHeight);
+        } else {
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(
+            tester.getSize(player).height,
+            inExclusiveRange(shownHeight, 800),
+          );
+          expect(position.viewportDimension, viewport);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.getSize(player).height, shownHeight);
+        expect(tester.widget<Opacity>(opacity).opacity, 1);
+        expect(chatPosition(tester), same(position));
+        expect(tester.state(player), same(playerState));
+        expect(realtime.opens, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'decoded live picture places room details below while preserving chat, SC and composer',
@@ -217,6 +400,15 @@ void main() {
       expect(tester.getRect(player), Rect.fromLTWH(0, 0, 640, header.top));
       expect(tester.getTopLeft(find.text('聊天')).dx, greaterThanOrEqualTo(640));
       expect(chatPosition(tester), same(position));
+      layout.value = layout.value.copyWith(playbackSidebarWidth: 420);
+      await tester.pumpAndSettle();
+      final resizedHeader = tester.getRect(find.byType(LiveRoomHeader));
+      expect(resizedHeader.bottom, 674);
+      expect(resizedHeader.width, 600);
+      expect(
+        tester.getRect(player),
+        Rect.fromLTWH(0, 0, 600, resizedHeader.top),
+      );
       await tester.tap(find.byKey(const ValueKey('live-tab-1')));
       await tester.pumpAndSettle();
       layout.value = layout.value.copyWith(
@@ -225,7 +417,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(
         tester.getTopLeft(find.text('直播间标题')).dx,
-        greaterThanOrEqualTo(640),
+        greaterThanOrEqualTo(600),
       );
       expect(find.textContaining('共 2 条 SC'), findsOneWidget);
       expect(find.text('保留草稿'), findsOneWidget);
@@ -287,14 +479,30 @@ void main() {
 
     layout.value = ResponsiveLayoutSettings(playbackSideBySideWidth: 800);
     await tester.pumpAndSettle();
-    expect(findMaterialTooltip('收起直播信息'), findsOneWidget);
+    expect(findPlaybackInfo('收起直播信息'), findsOneWidget);
     expect(tester.getSize(player).width, 420);
     expect(tester.getTopLeft(chat).dx, tester.getTopRight(player).dx);
     expect(tester.state(player), same(playerState));
 
+    for (final width in [300.0, 420.0]) {
+      layout.value = layout.value.copyWith(playbackSidebarWidth: width);
+      await tester.pumpAndSettle();
+      expect(tester.getSize(player).width, 800 - width);
+      expect(tester.getTopLeft(chat).dx, tester.getTopRight(player).dx);
+      expect(tester.getSize(chat).width, width);
+      expect(tester.state(player), same(playerState));
+      expect(chatPosition(tester), same(chatScrollPosition));
+    }
+
+    layout.value = layout.value.copyWith(playbackSideBySideWidth: 600);
+    await tester.binding.setSurfaceSize(const Size(600, 800));
+    await tester.pumpAndSettle();
+    expect(tester.getSize(player).width, 220);
+    expect(tester.getSize(chat).width, 380);
+    await tester.binding.setSurfaceSize(const Size(800, 800));
     layout.value = const ResponsiveLayoutSettings.defaults();
     await tester.pumpAndSettle();
-    expect(findMaterialTooltip('收起直播信息'), findsNothing);
+    expect(findPlaybackInfo('收起直播信息'), findsOneWidget);
     expect(tester.getSize(player).width, 800);
     expect(tester.state(player), same(playerState));
     expect(chatPosition(tester), same(chatScrollPosition));
@@ -343,17 +551,16 @@ void main() {
       final list = tester.widget(chat);
       final pages = tester.widget(pager);
       final height = tester.getSize(chat).height;
-      expect(
-        tester.getTopLeft(pager).dy -
-            tester.getBottomLeft(find.byType(_PlayerProbe)).dy,
-        45,
-      );
+      final headerTop = tester.getTopLeft(find.byType(LiveRoomHeader)).dy;
+      expect(headerTop - tester.getBottomLeft(find.byType(_PlayerProbe)).dy, 0);
+      expect(tester.getTopLeft(pager).dy - headerTop, 45);
       playerBuilds = 0;
       composerBuilds = 0;
       for (var i = 0; i < 3; i++) {
         expect(find.text(room.title, skipOffstage: false), findsNothing);
         await tester.tap(findMaterialTooltip('展开房间详情'));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 110));
         expect(find.text(room.title), findsOneWidget);
         expect(find.text('刷新消息'), findsOneWidget);
         expect(tester.getSize(chat).height, lessThan(height));
@@ -385,6 +592,71 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  for (final disableAnimations in [false, true]) {
+    testWidgets(
+      'stacked room details transition (reduced motion: $disableAnimations)',
+      (tester) async {
+        await showPage(
+          tester,
+          width: 390,
+          disableAnimations: disableAnimations,
+        );
+        await tester.pumpAndSettle();
+        final header = find.byType(LiveRoomHeader);
+        final title = find.text(room.title);
+        final fade = find
+            .ancestor(of: title, matching: find.byType(FadeTransition))
+            .first;
+        final refresh = find.widgetWithText(TextButton, '刷新消息');
+        final collapsedHeight = tester.getSize(header).height;
+
+        await tester.tap(findMaterialTooltip('展开房间详情'));
+        await tester.pump();
+        if (!disableAnimations) {
+          await tester.pump(const Duration(milliseconds: 110));
+        }
+        final openingHeight = tester.getSize(header).height;
+        final openingOpacity = tester
+            .widget<FadeTransition>(fade)
+            .opacity
+            .value;
+        await tester.pumpAndSettle();
+        final expandedHeight = tester.getSize(header).height;
+        expect(expandedHeight, greaterThan(collapsedHeight));
+        expect(
+          openingHeight,
+          disableAnimations
+              ? expandedHeight
+              : inExclusiveRange(collapsedHeight, expandedHeight),
+        );
+        expect(openingOpacity, disableAnimations ? 1 : inExclusiveRange(0, 1));
+        expect(refresh.hitTestable(), findsOneWidget);
+
+        await tester.tap(findMaterialTooltip('收起房间详情'));
+        await tester.pump();
+        expect(refresh.hitTestable(), findsNothing);
+        if (!disableAnimations) {
+          await tester.pump(const Duration(milliseconds: 110));
+          expect(
+            tester.getSize(header).height,
+            inExclusiveRange(collapsedHeight, expandedHeight),
+          );
+          expect(
+            tester.widget<FadeTransition>(fade).opacity.value,
+            inExclusiveRange(0, 1),
+          );
+        } else {
+          expect(title, findsNothing);
+        }
+        await tester.pumpAndSettle();
+        expect(tester.getSize(header).height, collapsedHeight);
+        expect(title, findsNothing);
+        expect(find.byKey(const ValueKey('live-watched-count')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets(
     'expanded room details stay fully visible as a portrait window widens',
@@ -499,7 +771,7 @@ void main() {
     expect(realtime.opens, opens);
     expect(realtime.reads.single.isCancelled, false);
 
-    await tester.tap(findMaterialTooltip('收起直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
     await tester.pumpAndSettle();
     receiveMessages(30, 1);
     await tester.pumpAndSettle();
@@ -508,7 +780,7 @@ void main() {
     expect(playerBuilds, 0);
     expect(realtime.opens, opens);
     expect(realtime.reads.single.isCancelled, false);
-    await tester.tap(findMaterialTooltip('展开直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
     await tester.pumpAndSettle();
     expect(chatPosition(tester).extentAfter, lessThanOrEqualTo(1));
     expect(playerBuilds, 0);
@@ -536,6 +808,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(_PlayerProbe), findsNothing);
       expect(find.text('主播尚未开播'), findsWidgets);
+      await tester.tap(findMaterialTooltip('收起直播信息'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-chat-list')), findsNothing);
+      await tester.tap(findMaterialTooltip('展开直播信息'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('live-chat-list')), findsOneWidget);
       expect(playerBuilds, 0);
       await container.read(liveControllerProvider(room.id).notifier).load();
       await tester.pumpAndSettle();
@@ -591,6 +869,11 @@ void main() {
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = dimensions;
+        tester.view.padding = tester.view.viewPadding = const FakeViewPadding(
+          bottom: 34,
+        );
+        addTearDown(tester.view.resetPadding);
+        addTearDown(tester.view.resetViewPadding);
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         addTearDown(tester.view.resetViewInsets);
@@ -624,6 +907,8 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
+        final switchTab = find.byKey(const ValueKey('live-tab-1'));
+        expect(tester.getRect(switchTab).bottom, dimensions.height - 34 - 9);
         await tester.tap(find.byKey(const Key('keyboard-editor')));
         await tester.pumpAndSettle();
         final focus = FocusManager.instance.primaryFocus;
@@ -631,8 +916,13 @@ void main() {
         playerBuilds = 0;
         final maxInset = dimensions.width < dimensions.height ? 320.0 : 150.0;
         for (final inset in [maxInset / 2, maxInset, maxInset / 2, 0.0]) {
+          tester.view.padding = FakeViewPadding(bottom: inset == 0 ? 34 : 0);
           tester.view.viewInsets = FakeViewPadding(bottom: inset);
           await tester.pump();
+          expect(
+            tester.getRect(switchTab).bottom,
+            dimensions.height - (inset == 0 ? 34 : inset) - 9,
+          );
           expect(playerBuilds, 0);
           expect(editor.text, '直播草稿');
           expect(FocusManager.instance.primaryFocus, same(focus));
@@ -864,9 +1154,11 @@ void main() {
     await tester.pumpAndSettle();
     final before = position.pixels;
     expect(position.extentAfter, greaterThan(48));
+    final frozenList = tester.widget(chatList);
     receiveMessages(0, 8);
     await tester.pumpAndSettle();
     expect(position.pixels, before);
+    expect(tester.widget(chatList), same(frozenList));
 
     await tester.drag(chatList, const Offset(0, -5000));
     await tester.pumpAndSettle();
@@ -1029,10 +1321,10 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(position.extentAfter, 0);
-    await tester.tap(findMaterialTooltip('收起直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
     receiveMessages(12, 12);
     await tester.pumpAndSettle();
-    await tester.tap(findMaterialTooltip('展开直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
     await tester.pumpAndSettle();
     expect(position.extentAfter, 0);
     await tester.binding.setSurfaceSize(const Size(1024, 520));
@@ -1077,10 +1369,10 @@ void main() {
     await tester.tap(find.byKey(const ValueKey('live-tab-0')));
     await tester.pumpAndSettle();
     expect(position.pixels, before);
-    await tester.tap(findMaterialTooltip('收起直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
     receiveMessages(8, 8);
     await tester.pumpAndSettle();
-    await tester.tap(findMaterialTooltip('展开直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
     await tester.pumpAndSettle();
     expect(position.pixels, before);
     await tester.binding.setSurfaceSize(const Size(1024, 520));
@@ -1373,10 +1665,10 @@ void main() {
     expect(find.text('第二条完整的 SC 内容'), findsOneWidget);
     expect(tester.state(find.byType(_PlayerProbe)), same(player));
 
-    await tester.tap(findMaterialTooltip('收起直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
     await tester.pump();
     expect(tester.state(find.byType(_PlayerProbe)), same(player));
-    await tester.tap(findMaterialTooltip('展开直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
     await tester.pump();
     expect(find.text('共 2 条 SC'), findsOneWidget);
     expect(tester.state(find.byType(_PlayerProbe)), same(player));
@@ -1527,9 +1819,9 @@ void main() {
         await tester.pumpAndSettle();
         expect(position.pixels, greaterThan(120));
         final before = position.pixels;
-        await tester.tap(findMaterialTooltip('收起直播信息'));
+        togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
         await tester.pump();
-        await tester.tap(findMaterialTooltip('展开直播信息'));
+        togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
         await tester.pump();
         expect(position.pixels, before);
         expect(tester.state(find.byType(_PlayerProbe)), same(player));
@@ -1647,9 +1939,9 @@ void main() {
     final before = tester.state<ScrollableState>(scrollable).position.pixels;
     expect(before, greaterThan(0));
 
-    await tester.tap(findMaterialTooltip('收起直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('收起直播信息'));
     await tester.pump();
-    await tester.tap(findMaterialTooltip('展开直播信息'));
+    togglePlaybackInfo(tester, findPlaybackInfo('展开直播信息'));
     await tester.pump();
     final after = tester.state<ScrollableState>(scrollable).position.pixels;
     expect(after, before);
@@ -1707,6 +1999,65 @@ void main() {
           .setActive(false);
     },
   );
+
+  testWidgets('retained SC stays readable until retention is safely disabled', (
+    tester,
+  ) async {
+    var now = DateTime.utc(2026, 10, 7);
+    final settings = MemorySettingsRepository();
+    container.dispose();
+    container = ProviderContainer(
+      overrides: [
+        settingsRepositoryProvider.overrideWithValue(settings),
+        liveRepositoryProvider.overrideWithValue(repository),
+        liveChatRepositoryProvider.overrideWithValue(realtime),
+        authRepositoryProvider.overrideWithValue(_AuthRepository()),
+        liveClockProvider.overrideWithValue(() => now),
+      ],
+    );
+    repository.scMessages = [
+      LiveSuperChatMessage(
+        id: 'saved',
+        userName: '观众',
+        text: '保留这条留言',
+        price: 30,
+        expiresAt: now.add(const Duration(seconds: 3)),
+      ),
+    ];
+    await showPage(tester);
+    final player = tester.state(find.byType(_PlayerProbe));
+    final controller = container.read(settingsControllerProvider.notifier);
+    final bubble = find.byKey(const ValueKey('live-sc-chip-saved'));
+    await tester.tap(bubble);
+    await tester.pumpAndSettle();
+    expect(find.text('3s'), findsNWidgets(2));
+    await controller.setKeepLiveSuperChats(true);
+    repository.scMessages = const [];
+    now = now.add(LiveController.chatRefreshInterval);
+    await tester.pump(LiveController.chatRefreshInterval);
+    await tester.pumpAndSettle();
+    expect(bubble, findsOneWidget);
+    expect(find.text('保留这条留言'), findsOneWidget);
+    expect(find.textContaining(RegExp(r'^\d+s$')), findsNothing);
+    await tester.tap(find.byKey(const ValueKey('live-tab-1')));
+    await tester.pumpAndSettle();
+    expect(find.text('共 1 条 SC'), findsOneWidget);
+    settings.failWrites = true;
+    await expectLater(
+      controller.setKeepLiveSuperChats(false),
+      throwsStateError,
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('保留这条留言').hitTestable(), findsOneWidget);
+    settings.failWrites = false;
+    await controller.resetToDefaults();
+    await tester.pumpAndSettle();
+    expect(find.text('暂无 SC'), findsOneWidget);
+    expect(settings.value.keepLiveSuperChats, isFalse);
+    expect(realtime.opens, 1);
+    expect(tester.state(find.byType(_PlayerProbe)), same(player));
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('SC failure is visible in both tabs instead of an empty state', (
     tester,
@@ -1810,6 +2161,44 @@ void main() {
     expect(chatPosition(tester).pixels, before);
     expect(tester.state(find.byType(_PlayerProbe)), same(player));
   });
+
+  testWidgets(
+    'coalesced packets keep row keys and the connection notice indexed after eviction',
+    (tester) async {
+      repository.chatMessages = List.generate(
+        LiveController.maxChatMessages,
+        (index) => LiveChatMessage(userName: '观众', text: '历史消息 $index'),
+      );
+      await showPage(tester);
+      await tester.pumpAndSettle();
+      realtime.events.add(const [
+        LiveConnectionChanged(LiveConnectionPhase.connected),
+      ]);
+      await tester.pumpAndSettle();
+      final lastHistory = find.byKey(
+        ValueKey((
+          'live-message',
+          repository.chatMessages.last.deduplicationKey,
+        )),
+      );
+      final entry = tester.element(lastHistory);
+      final notice = find.byKey(const ValueKey('live-chat-status'));
+      for (var i = 0; i < 3; i++) {
+        receiveMessages(i, 1);
+      }
+      await tester.pumpAndSettle();
+      expect(tester.element(lastHistory), same(entry));
+      expect(
+        tester.getTopLeft(lastHistory).dy,
+        lessThan(tester.getTopLeft(notice).dy),
+      );
+      expect(
+        tester.getTopLeft(notice).dy,
+        lessThan(tester.getTopLeft(find.textContaining('新消息 0 ')).dy),
+      );
+      expect(chatPosition(tester).extentAfter, 0);
+    },
+  );
 
   testWidgets(
     'connection notice expires with bounded messages and reconnects',
@@ -1922,6 +2311,9 @@ void main() {
       final owner = tester.state(find.byType(_PlayerProbe));
       expect(find.text('正在加载直播间…'), findsOneWidget);
       gate.completeError(const AppFailure(AppFailureKind.network, '详情暂不可用'));
+      // Complete the request before pumping the first error frame. An instant
+      // failure need not have an active spinner scheduling frames.
+      await tester.idle();
       await tester.pump();
       expect(find.text('详情暂不可用'), findsOneWidget);
       expect(tester.state(find.byType(_PlayerProbe)), same(owner));

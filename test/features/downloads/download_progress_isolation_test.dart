@@ -4,6 +4,7 @@ import 'package:bilisail/core/presentation/workspace_activity.dart';
 import 'package:bilisail/domain/app_failure.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
 import 'package:bilisail/domain/video.dart';
+import 'package:bilisail/shared/ui/playback_page_commands.dart';
 import 'package:bilisail/features/playback/application/playback_session.dart';
 import 'package:bilisail/features/downloads/application/download_controller.dart';
 import 'package:bilisail/features/downloads/domain/download_repository.dart';
@@ -98,6 +99,35 @@ Future<void> _pump(
 
 void main() {
   testWidgets(
+    'offline episode picker verifies the selected part of the current work',
+    (tester) async {
+      final repo = _Repository([
+        for (final i in [1, 2]) _task(i, status: DownloadStatus.completed),
+      ]);
+      addTearDown(repo.close);
+      String? selected;
+      await _pump(
+        tester,
+        repo,
+        OfflineScreen(
+          taskId: '1',
+          onTaskChanged: (id) => selected = id,
+          playerBuilder: (context, task) => Builder(
+            builder: (context) =>
+                PlaybackPageCommands.maybeOf(context)!.episodePicker!(() {}),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('P3 Episode 2'));
+      await tester.pumpAndSettle();
+      expect(selected, '2');
+      expect(repo.verifications, 2);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'a missing file leaves the player and other local entries usable at large text',
     (tester) async {
       final first = _task(
@@ -176,7 +206,7 @@ void main() {
         ('国创', [3]),
         ('影视', [4, 5]),
       ]) {
-        await tester.tap(find.text(label));
+        await tester.tap(find.widgetWithText(TextButton, label));
         await tester.pumpAndSettle();
         for (var i = 1; i <= 6; i++) {
           expect(
@@ -695,8 +725,9 @@ final class _Repository implements DownloadRepository {
   @override
   Future<void> enqueue(
     List<DownloadItem> items,
-    DownloadSelection selection,
-  ) async {}
+    DownloadSelection selection, {
+    String? optionsItemKey,
+  }) async {}
   @override
   Future<DownloadTask> offlineTask(String id) async {
     verifications++;
@@ -732,7 +763,7 @@ final class _Source implements DownloadSourceRepository {
   @override
   int get sessionEpoch => 1;
   @override
-  Future<List<int>> qualities(
+  Future<DownloadOptions> options(
     DownloadItem item, {
     required RequestCancellation cancellation,
   }) => throw UnimplementedError();

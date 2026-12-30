@@ -1,5 +1,3 @@
-import '../../support/material_tooltip_finder.dart';
-
 import 'package:bilisail/app/theme.dart';
 import 'package:bilisail/domain/responsive_layout_settings.dart';
 import 'package:bilisail/features/playback/presentation/player_settings_dialog.dart';
@@ -9,13 +7,368 @@ import 'package:bilisail/features/settings/domain/settings_category.dart';
 import 'package:bilisail/features/settings/domain/settings_repository.dart';
 import 'package:bilisail/features/settings/domain/shortcut_settings.dart';
 import 'package:bilisail/features/settings/presentation/settings_screen.dart';
+import 'package:bilisail/shared/ui/android_audio_output_settings.dart';
 import 'package:bilisail/shared/ui/app_notice.dart';
-import 'package:flutter/gestures.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:bilisail/shared/ui/app_transitions.dart';
+import 'package:bilisail/shared/ui/settings_group.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../../support/material_tooltip_finder.dart';
+import '../../support/settings_choice.dart';
 
 void main() {
+  for (final player in [false, true]) {
+    testWidgets(
+      'mobile quality choices save independently and roll back (player: $player)',
+      (tester) async {
+        final repository = _SettingsRepository();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsRepositoryProvider.overrideWithValue(repository),
+              networkQualitySupportedProvider.overrideWithValue(true),
+            ],
+            child: MaterialApp(
+              builder: AppNoticeHost.builder,
+              home: Scaffold(
+                body: player
+                    ? Builder(
+                        builder: (context) => TextButton(
+                          onPressed: () => showPlayerSettings(context),
+                          child: const Text('播放配置'),
+                        ),
+                      )
+                    : const SettingsScreen(category: SettingsCategory.quality),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        if (player) {
+          await tester.tap(find.text('播放配置'));
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.text('视频默认清晰度'),
+            120,
+            scrollable: find
+                .descendant(
+                  of: find.byType(ListView).first,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+        }
+        expect(find.text('Wi-Fi'), findsNWidgets(2));
+        final mobile = find.text('移动数据');
+        expect(mobile, findsNWidgets(2));
+        Future<void> choose(Finder tile, String label) async {
+          await Scrollable.ensureVisible(tester.element(tile), alignment: .5);
+          await tester.pumpAndSettle();
+          await tester.tap(tile);
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(label).last);
+          await tester.pumpAndSettle();
+        }
+
+        await choose(mobile.first, '720P');
+        await choose(mobile.last, '自动');
+        expect(repository.settings.preferredMobileQuality, 64);
+        expect(repository.settings.preferredMobileLiveQuality, 0);
+        expect(repository.settings.preferredQuality, 80);
+        expect(repository.settings.wifiLiveQuality, 10000);
+
+        final toggle = find.widgetWithText(SwitchListTile, 'B站定向流量支持');
+        await Scrollable.ensureVisible(tester.element(toggle), alignment: .5);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(repository.settings.directedTrafficEnabled, isTrue);
+        repository.failSave = true;
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+        expect(repository.settings.directedTrafficEnabled, isTrue);
+        await choose(mobile.last, '超清');
+        expect(repository.settings.preferredMobileLiveQuality, 0);
+        expect(find.text('设置保存失败，请重试'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+  testWidgets('quick favorites save and roll back a failed change', (
+    tester,
+  ) async {
+    final repository = _SettingsRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+        child: MaterialApp(
+          builder: AppNoticeHost.builder,
+          home: const Scaffold(
+            body: SettingsScreen(category: SettingsCategory.controls),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final toggle = find.widgetWithText(SwitchListTile, '快速收藏');
+    await Scrollable.ensureVisible(tester.element(toggle), alignment: .5);
+    await tester.pumpAndSettle();
+    expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(repository.settings.quickFavorite, isTrue);
+    repository.failSave = true;
+    await tester.tap(toggle);
+    await tester.pumpAndSettle();
+    expect(find.text('设置保存失败，请重试'), findsOneWidget);
+    expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+    expect(repository.settings.quickFavorite, isTrue);
+  });
+
+  testWidgets(
+    'playback settings save the chosen progress reporting interface',
+    (tester) async {
+      final repository = _SettingsRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SettingsScreen(category: SettingsCategory.playback),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final client = find.widgetWithText(ChoiceChip, '客户端');
+      final web = find.widgetWithText(ChoiceChip, '网页端');
+      await tester.scrollUntilVisible(
+        client,
+        100,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView).first,
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      expect(
+        repository.settings.playbackProgressReporting,
+        PlaybackProgressReporting.automatic,
+      );
+      await tester.ensureVisible(web);
+      await tester.pumpAndSettle();
+      await tester.tap(web);
+      await tester.pumpAndSettle();
+      expect(
+        repository.settings.playbackProgressReporting,
+        PlaybackProgressReporting.web,
+      );
+      expect(tester.widget<ChoiceChip>(web).selected, isTrue);
+      await tester.tap(client);
+      await tester.pumpAndSettle();
+      expect(
+        repository.settings.playbackProgressReporting,
+        PlaybackProgressReporting.app,
+      );
+      expect(tester.widget<ChoiceChip>(client).selected, isTrue);
+    },
+  );
+
+  testWidgets(
+    'Android player settings share one performance mode across outputs',
+    (tester) async {
+      final repository = _SettingsRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: MaterialApp(
+            home: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showPlayerSettings(context),
+                child: const Text('配置'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('配置'));
+      await tester.pumpAndSettle();
+      final driver = find.byType(DropdownButton<AndroidAudioDriver>);
+      final mode = find.byType(DropdownButton<AndroidAudioPerformanceMode>);
+      final scroll = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(mode, 220, scrollable: scroll);
+      expect(
+        tester.widget<DropdownButton<AndroidAudioDriver>>(driver).value,
+        AndroidAudioDriver.auto,
+      );
+      expect(
+        tester.widget<DropdownButton<AndroidAudioPerformanceMode>>(mode).value,
+        AndroidAudioPerformanceMode.none,
+      );
+      Future<void> pick(Finder widget, String label) async {
+        await tester.ensureVisible(widget);
+        await tester.pumpAndSettle();
+        await tester.tap(widget);
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(label).last);
+        await tester.pumpAndSettle();
+      }
+
+      await pick(mode, '低延迟');
+      await pick(driver, 'AudioTrack');
+      expect(
+        tester.widget<DropdownButton<AndroidAudioPerformanceMode>>(mode).value,
+        AndroidAudioPerformanceMode.lowLatency,
+      );
+      await pick(mode, '省电');
+      expect(
+        repository.settings.androidAudioOutput,
+        defaultAndroidAudioOutput.copyWith(
+          driver: AndroidAudioDriver.audiotrack,
+          mode: AndroidAudioPerformanceMode.powerSaving,
+        ),
+      );
+      await pick(driver, 'OpenSL ES');
+      expect(
+        tester.widget<DropdownButton<AndroidAudioPerformanceMode>>(mode).value,
+        AndroidAudioPerformanceMode.powerSaving,
+      );
+      await pick(mode, '系统默认');
+      expect(
+        repository.settings.androidAudioOutput.mode,
+        AndroidAudioPerformanceMode.none,
+      );
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets(
+    'Android audio choices align with neighbouring playback settings on narrow screens',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(393, 800);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final repository = _SettingsRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SettingsScreen(category: SettingsCategory.quality),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final scroll = find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('音频输出'),
+        250,
+        scrollable: scroll,
+      );
+      final left = tester.getTopLeft(find.text('优先音质')).dx;
+      for (final label in [
+        '音频输出',
+        '音频性能模式',
+        defaultAndroidAudioOutput.driverHint,
+        defaultAndroidAudioOutput.modeHint,
+      ]) {
+        expect(tester.getTopLeft(find.text(label)).dx, left, reason: label);
+      }
+      Finder chip(String label) => find.widgetWithText(ChoiceChip, label);
+      final lowLatency = chip('低延迟');
+      await tester.ensureVisible(lowLatency);
+      await tester.pumpAndSettle();
+      await tester.tap(lowLatency);
+      await tester.pumpAndSettle();
+      await chooseSetting(tester, '音频输出', 'AudioTrack');
+
+      expect(tester.widget<ChoiceChip>(lowLatency).selected, isTrue);
+      final powerSaving = chip('省电');
+      await tester.ensureVisible(powerSaving);
+      await tester.pumpAndSettle();
+      await tester.tap(powerSaving);
+      await tester.pumpAndSettle();
+      expect(
+        repository.settings.androidAudioOutput,
+        defaultAndroidAudioOutput.copyWith(
+          driver: AndroidAudioDriver.audiotrack,
+          mode: AndroidAudioPerformanceMode.powerSaving,
+        ),
+      );
+      expect(tester.takeException(), isNull);
+    },
+    variant: TargetPlatformVariant.only(TargetPlatform.android),
+  );
+
+  testWidgets('playback cache validates and saves three independent sizes', (
+    tester,
+  ) async {
+    final repository = _SettingsRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(category: SettingsCategory.cache),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final tile = find.widgetWithText(ListTile, '播放缓存大小');
+    await tester.scrollUntilVisible(
+      tile,
+      100,
+      scrollable: find
+          .descendant(
+            of: find.byType(ListView).first,
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+    await tester.ensureVisible(tile);
+    await tester.pumpAndSettle();
+    await tester.tap(tile);
+    await tester.pumpAndSettle();
+    final fields = find.byType(TextFormField);
+    final save = find.widgetWithText(FilledButton, '保存');
+    expect(fields, findsNWidgets(3));
+    await tester.enterText(fields.at(0), '0');
+    await tester.enterText(fields.at(1), '0');
+    await tester.enterText(fields.at(2), '24');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(find.text('请输入 1～128 的整数'), findsOneWidget);
+    expect(repository.settings.playbackCache, AppSettings.defaultPlaybackCache);
+
+    await tester.enterText(fields.at(0), '32');
+    await tester.tap(save);
+    await tester.pumpAndSettle();
+    expect(repository.settings.playbackCache, (
+      videoForwardMiB: 32,
+      videoBackwardMiB: 0,
+      liveForwardMiB: 24,
+    ));
+    expect(find.text('点播前向 32 MiB · 后向 0 MiB\n直播前向 24 MiB'), findsOneWidget);
+  });
+
   for (final inPlayer in [false, true]) {
     testWidgets(
       'official PGC auto skip persists from settings entry: $inPlayer',
@@ -71,7 +424,132 @@ void main() {
     );
   }
 
+  testWidgets('wide tab alignment saves and rolls back on failure', (
+    tester,
+  ) async {
+    final repository = _SettingsRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+        child: MaterialApp(
+          builder: AppNoticeHost.builder,
+          home: const Scaffold(
+            body: SettingsScreen(category: SettingsCategory.layout),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final left = find.widgetWithText(ChoiceChip, '靠左');
+    final center = find.widgetWithText(ChoiceChip, '居中');
+    expect(find.text('宽屏顶部标签栏布局'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(left).selected, isTrue);
+    await tester.ensureVisible(center);
+    await tester.pumpAndSettle();
+    await tester.tap(center);
+    await tester.pumpAndSettle();
+    expect(repository.settings.wideTabAlignment, WideTabAlignment.center);
+    expect(tester.widget<ChoiceChip>(center).selected, isTrue);
+
+    repository.failSave = true;
+    await tester.tap(left);
+    await tester.pumpAndSettle();
+    expect(find.text('设置保存失败，请重试'), findsOneWidget);
+    expect(tester.widget<ChoiceChip>(center).selected, isTrue);
+    expect(repository.settings.wideTabAlignment, WideTabAlignment.center);
+  });
+
   for (final failSave in [false, true]) {
+    testWidgets(
+      'transition toggle applies or rolls back (failure: $failSave)',
+      (tester) async {
+        final repository = _SettingsRepository()..failSave = failSave;
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(390, 844);
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsRepositoryProvider.overrideWithValue(repository),
+            ],
+            child: Consumer(
+              builder: (_, ref, child) => AppTransitionScope(
+                enabled:
+                    ref
+                        .watch(settingsControllerProvider)
+                        .value
+                        ?.transitionAnimations ??
+                    true,
+                child: child!,
+              ),
+              child: const MaterialApp(
+                builder: AppNoticeHost.builder,
+                home: Scaffold(body: SettingsScreen()),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final button = find.byKey(
+          const ValueKey('settings-category-appearance'),
+        );
+        final directoryX = tester.getTopLeft(button).dx;
+        await tester.tap(button);
+        await tester.pump();
+        final detail = find.byKey(const ValueKey('settings-detail-pages'));
+        final entering = tester.getTopLeft(detail).dx;
+        await tester.pumpAndSettle();
+        expect(entering - tester.getTopLeft(detail).dx, closeTo(16, .1));
+        final toggle = find.widgetWithText(SwitchListTile, '全局过渡动画');
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(repository.settings.transitionAnimations, failSave);
+        expect(repository.settings.predictiveBackEnabled, isTrue);
+        expect(tester.widget<SwitchListTile>(toggle).value, failSave);
+        if (failSave) expect(find.text('设置保存失败，请重试'), findsOneWidget);
+        await tester.tap(find.byType(BackButton));
+        await tester.pump();
+        expect(
+          tester.getTopLeft(button).dx,
+          closeTo(directoryX - (failSave ? 12 : 0), .1),
+        );
+        await tester.pumpAndSettle();
+        expect(tester.getTopLeft(button).dx, directoryX);
+      },
+    );
+
+    testWidgets('full text tooltips save or roll back (failure: $failSave)', (
+      tester,
+    ) async {
+      final repository = _SettingsRepository()
+        ..settings = const AppSettings.defaults(fullTextTooltips: false)
+        ..failSave = failSave;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: MaterialApp(
+            builder: AppNoticeHost.builder,
+            home: const Scaffold(
+              body: SettingsScreen(category: SettingsCategory.appearance),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final toggle = find.widgetWithText(SwitchListTile, '显示全文提示');
+      expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+      await tester.ensureVisible(toggle);
+      await tester.pumpAndSettle();
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+      expect(repository.settings.fullTextTooltips, !failSave);
+      expect(tester.widget<SwitchListTile>(toggle).value, !failSave);
+      expect(repository.settings.videoCardHoverPlayback, isTrue);
+      if (failSave) expect(find.text('设置保存失败，请重试'), findsOneWidget);
+    });
+
     testWidgets(
       'tab close options allow multiple selections and rollback: $failSave',
       (tester) async {
@@ -88,7 +566,7 @@ void main() {
             child: MaterialApp(
               builder: AppNoticeHost.builder,
               home: const Scaffold(
-                body: SettingsScreen(category: SettingsCategory.appearance),
+                body: SettingsScreen(category: SettingsCategory.layout),
               ),
             ),
           ),
@@ -146,39 +624,55 @@ void main() {
   }
 
   for (final failSave in [false, true]) {
-    testWidgets('background playback saves, reloads or rolls back: $failSave', (
-      tester,
-    ) async {
-      final repository = _SettingsRepository()..failSave = failSave;
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
-          child: MaterialApp(
-            builder: AppNoticeHost.builder,
-            home: const Scaffold(
-              body: SettingsScreen(category: SettingsCategory.playback),
+    testWidgets(
+      'background playback saves, reloads or rolls back: $failSave',
+      (tester) async {
+        final repository = _SettingsRepository()..failSave = failSave;
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsRepositoryProvider.overrideWithValue(repository),
+            ],
+            child: MaterialApp(
+              builder: AppNoticeHost.builder,
+              home: const Scaffold(
+                body: SettingsScreen(category: SettingsCategory.playback),
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final toggle = find.widgetWithText(SwitchListTile, '后台播放');
-      expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
-      await tester.ensureVisible(toggle);
-      await tester.pumpAndSettle();
-      await tester.tap(toggle);
-      await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(toggle).value, failSave);
-      expect(repository.settings.backgroundPlayback, failSave);
-      if (failSave) {
-        expect(find.text('设置保存失败，请重试'), findsOneWidget);
-      }
-      ProviderScope.containerOf(tester.element(toggle))
-          .invalidate(settingsControllerProvider);
-      await tester.pumpAndSettle();
-      expect(tester.widget<SwitchListTile>(toggle).value, failSave);
-      expect(tester.takeException(), isNull);
-    });
+        );
+        await tester.pumpAndSettle();
+        final toggle = find.widgetWithText(SwitchListTile, '后台播放');
+        expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+        await tester.ensureVisible(toggle);
+        await tester.pumpAndSettle();
+        await tester.tap(toggle);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(toggle).value, failSave);
+        expect(repository.settings.backgroundPlayback, failSave);
+        final mix = find.widgetWithText(SwitchListTile, '允许与其他应用同时播放');
+        expect(tester.widget<SwitchListTile>(mix).value, isFalse);
+        await tester.ensureVisible(mix);
+        await tester.pumpAndSettle();
+        await tester.tap(mix);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(mix).value, !failSave);
+        expect(repository.settings.allowAudioMixing, !failSave);
+        if (failSave) {
+          expect(find.text('设置保存失败，请重试'), findsOneWidget);
+        }
+        ProviderScope.containerOf(tester.element(toggle))
+            .invalidate(settingsControllerProvider);
+        await tester.pumpAndSettle();
+        expect(tester.widget<SwitchListTile>(toggle).value, failSave);
+        expect(tester.widget<SwitchListTile>(mix).value, !failSave);
+        expect(tester.takeException(), isNull);
+      },
+      variant: const TargetPlatformVariant({
+        TargetPlatform.android,
+        TargetPlatform.iOS,
+      }),
+    );
   }
 
   for (final failSave in [false, true]) {
@@ -194,7 +688,7 @@ void main() {
             child: MaterialApp(
               builder: AppNoticeHost.builder,
               home: const Scaffold(
-                body: SettingsScreen(category: SettingsCategory.playback),
+                body: SettingsScreen(category: SettingsCategory.controls),
               ),
             ),
           ),
@@ -273,14 +767,23 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('1.75x').last);
         } else {
-          final choice = find.widgetWithText(ChoiceChip, '1.75x');
-          await tester.ensureVisible(choice);
-          await tester.pumpAndSettle();
-          await tester.tap(choice);
+          await chooseSetting(tester, '默认播放倍速', '1.75x');
         }
         await tester.pumpAndSettle();
         expect(repository.settings.defaultPlaybackRate, 1.75);
         final remove = findMaterialTooltip('删除 1.75x');
+        if (player) {
+          await tester.scrollUntilVisible(
+            remove,
+            -200,
+            scrollable: find
+                .descendant(
+                  of: find.byType(ListView).first,
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          );
+        }
         await tester.ensureVisible(remove);
         await tester.pumpAndSettle();
         await tester.tap(remove);
@@ -318,7 +821,31 @@ void main() {
         await tester.tap(find.text('播放配置'));
         await tester.pumpAndSettle();
         final dropdown = find.byType(DropdownButton<PlaybackMode>);
-        await tester.ensureVisible(dropdown);
+        final scrollable = find
+            .descendant(
+              of: find.byType(ListView).first,
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(dropdown, 200, scrollable: scrollable);
+        await tester.pumpAndSettle();
+        expect(find.text('精选和上下滑单独设置。'), findsOneWidget);
+        final order = find.text('连续播放顺序');
+        await tester.ensureVisible(order);
+        await tester.pumpAndSettle();
+        await tester.tap(order);
+        await tester.pumpAndSettle();
+        await tester.tap(findMaterialTooltip('下移分 P'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('确定'));
+        await tester.pumpAndSettle();
+        expect(
+          repository.settings.videoContinuation.order.first,
+          failSave
+              ? VideoContinuationSource.part
+              : VideoContinuationSource.queue,
+        );
+        await tester.scrollUntilVisible(dropdown, -100, scrollable: scrollable);
         await tester.pumpAndSettle();
         await tester.tap(dropdown);
         await tester.pumpAndSettle();
@@ -333,6 +860,15 @@ void main() {
           repository.settings.playbackMode,
         );
         if (failSave) expect(find.text('设置保存失败，请重试'), findsOneWidget);
+        final advance = find.widgetWithText(SwitchListTile, '精选／上下滑自动连播');
+        await tester.ensureVisible(advance);
+        await tester.pumpAndSettle();
+        await tester.tap(advance);
+        await tester.pumpAndSettle();
+        expect(repository.settings.featuredAutoAdvance, !failSave);
+        expect(tester.widget<SwitchListTile>(advance).value, !failSave);
+        expect(repository.settings.featuredAutoPlay, isTrue);
+        if (failSave) expect(find.text('设置保存失败，请重试'), findsOneWidget);
       },
     );
   }
@@ -346,7 +882,9 @@ void main() {
           overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
           child: MaterialApp(
             builder: AppNoticeHost.builder,
-            home: const Scaffold(body: SettingsScreen()),
+            home: const Scaffold(
+              body: SettingsScreen(category: SettingsCategory.layout),
+            ),
           ),
         ),
       );
@@ -432,14 +970,16 @@ void main() {
             child: MaterialApp(
               builder: AppNoticeHost.builder,
               home: const Scaffold(
-                body: SettingsScreen(category: SettingsCategory.playback),
+                body: SettingsScreen(category: SettingsCategory.quality),
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
         final toggle = find.widgetWithText(SwitchListTile, '全局音量记忆');
-        final slider = find.byType(Slider);
+        final slider = find.byWidgetPredicate(
+          (widget) => widget is Slider && widget.divisions == null,
+        );
         expect(tester.widget<Slider>(slider).onChanged, isNotNull);
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
@@ -477,7 +1017,7 @@ void main() {
           child: MaterialApp(
             builder: AppNoticeHost.builder,
             home: const Scaffold(
-              body: SettingsScreen(category: SettingsCategory.playback),
+              body: SettingsScreen(category: SettingsCategory.controls),
             ),
           ),
         ),
@@ -532,7 +1072,7 @@ void main() {
                       )
                     : const Scaffold(
                         body: SettingsScreen(
-                          category: SettingsCategory.playback,
+                          category: SettingsCategory.controls,
                         ),
                       ),
               ),
@@ -565,6 +1105,49 @@ void main() {
       );
     }
   }
+  for (final platform in [
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+    TargetPlatform.windows,
+  ]) {
+    testWidgets('swipe volume setting is available on mobile ($platform)', (
+      tester,
+    ) async {
+      final repository = _SettingsRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: MaterialApp(
+            builder: AppNoticeHost.builder,
+            home: const Scaffold(
+              body: SettingsScreen(category: SettingsCategory.controls),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final system = find.widgetWithText(ChoiceChip, '系统音量');
+      final player = find.widgetWithText(ChoiceChip, '应用内播放音量');
+      if (platform == TargetPlatform.windows) {
+        expect(system, findsNothing);
+        expect(player, findsNothing);
+        return;
+      }
+      await Scrollable.ensureVisible(tester.element(player), alignment: .5);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(system).selected, isTrue);
+
+      await tester.tap(player);
+      await tester.pumpAndSettle();
+      expect(repository.settings.swipeVolumeTarget, SwipeVolumeTarget.player);
+      expect(tester.widget<ChoiceChip>(player).selected, isTrue);
+
+      repository.failSave = true;
+      await tester.tap(system);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(player).selected, isTrue);
+    }, variant: TargetPlatformVariant.only(platform));
+  }
   testWidgets(
     'reset requires confirmation, applies defaults and reloads them',
     (tester) async {
@@ -576,7 +1159,8 @@ void main() {
         ..settings = defaults.copyWith(
           defaultShowComments: true,
           fullscreenSwipeControls: false,
-          sidebarStyle: SidebarStyle.compact,
+          swipeVolumeTarget: SwipeVolumeTarget.player,
+          sidebarStyle: SidebarStyle.expanded,
           sidebarCollapsed: true,
           theme: AppThemePreference.dark,
           danmakuArea: 1,
@@ -614,7 +1198,8 @@ void main() {
       expect(repository.settings.danmakuFontScale, .6);
       expect(repository.settings.shortcuts.enabled, isTrue);
       expect(repository.settings.fullscreenSwipeControls, isTrue);
-      expect(repository.settings.sidebarStyle, SidebarStyle.automatic);
+      expect(repository.settings.swipeVolumeTarget, SwipeVolumeTarget.system);
+      expect(repository.settings.sidebarStyle, SidebarStyle.compact);
       expect(repository.settings.sidebarCollapsed, isFalse);
       expect(
         tester
@@ -671,17 +1256,68 @@ void main() {
     },
   );
 
-  testWidgets('title and category strip stay above the scrolling settings', (
+  for (final fail in [false, true]) {
+    testWidgets('wheel animation switches and rolls back failures: $fail', (
+      tester,
+    ) async {
+      final repository = _SettingsRepository()
+        ..settings = AppSettings(wheelDampingRatio: .75)
+        ..failSave = fail;
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: MaterialApp(
+            builder: AppNoticeHost.builder,
+            home: const Scaffold(
+              body: SettingsScreen(category: SettingsCategory.shortcuts),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final spring = find.widgetWithText(ChoiceChip, '原有弹簧');
+      final chromium = find.widgetWithText(ChoiceChip, 'Chromium 平滑');
+      await tester.ensureVisible(spring);
+      await tester.pumpAndSettle();
+      expect(tester.widget<ChoiceChip>(spring).selected, isTrue);
+      await tester.tap(chromium);
+      await tester.pumpAndSettle();
+      expect(
+        repository.settings.wheelScrollAnimation,
+        fail ? WheelScrollAnimation.spring : WheelScrollAnimation.chromium,
+      );
+      expect(tester.widget<ChoiceChip>(chromium).selected, !fail);
+      expect(repository.settings.wheelDampingRatio, .75);
+      if (fail) {
+        expect(find.text('设置保存失败，请重试'), findsOneWidget);
+      } else {
+        expect(find.text('滚轮阻尼比 · 0.75'), findsNothing);
+        final container = ProviderScope.containerOf(tester.element(spring));
+        container.invalidate(settingsControllerProvider);
+        await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(chromium).selected, isTrue);
+        await tester.ensureVisible(spring);
+        await tester.pumpAndSettle();
+        await tester.tap(spring);
+        await tester.pumpAndSettle();
+        expect(
+          repository.settings.wheelScrollAnimation,
+          WheelScrollAnimation.spring,
+        );
+        expect(repository.settings.wheelDampingRatio, .75);
+        expect(find.text('滚轮阻尼比 · 0.75'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('wheel damping saves, reloads and restores the default', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    addTearDown(tester.view.resetDevicePixelRatio);
-    addTearDown(tester.view.resetPhysicalSize);
+    final repository = _SettingsRepository();
     await tester.pumpWidget(
       ProviderScope(
-        overrides: [
-          settingsRepositoryProvider.overrideWithValue(_SettingsRepository()),
-        ],
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
         child: const MaterialApp(
           home: Scaffold(
             body: SettingsScreen(category: SettingsCategory.shortcuts),
@@ -689,218 +1325,40 @@ void main() {
         ),
       ),
     );
-    final title = find.byKey(const ValueKey('settings-page-title'));
-    final strip = find.byKey(const ValueKey('settings-category-strip'));
-    final content = find.byKey(const PageStorageKey('settings-shortcuts'));
-    final reset = find.byKey(const ValueKey('reset-settings'));
-    final export = find.byKey(const ValueKey('export-logs'));
-    for (final width in [320.0, 375.0, 599.0, 600.0, 1280.0, 320.0]) {
-      tester.view.physicalSize = Size(width, 800);
-      await tester.pumpAndSettle();
-      expect(find.text('设置'), findsOneWidget);
-      expect(tester.getTopLeft(title).dx, 20);
-      final resetRect = tester.getRect(reset);
-      final exportRect = tester.getRect(export);
-      expect(reset.hitTestable(), findsOneWidget);
-      expect(export.hitTestable(), findsOneWidget);
-      expect(resetRect.center.dy, exportRect.center.dy);
-      expect(exportRect.left - resetRect.right, closeTo(8, .01));
-      expect(exportRect.right, width - 20);
-      expect(resetRect.center.dy, tester.getCenter(title).dy);
-      expect(resetRect.left, greaterThan(tester.getRect(title).right));
-      if (width < 600) {
-        expect(findMaterialTooltip('恢复默认设置'), findsOneWidget);
-        expect(findMaterialTooltip('导出日志'), findsOneWidget);
-        expect(resetRect.size, const Size(48, 48));
-        expect(exportRect.size, const Size(48, 48));
-      } else {
-        expect(find.text('恢复默认设置'), findsOneWidget);
-        expect(find.text('导出日志'), findsOneWidget);
-      }
-      expect(
-        tester.getTopLeft(strip).dy,
-        greaterThanOrEqualTo(exportRect.bottom),
-      );
-      expect(
-        tester.getTopLeft(content).dy,
-        greaterThan(tester.getBottomLeft(strip).dy),
-      );
-      final headerRect = tester.getRect(title);
-      final stripRect = tester.getRect(strip);
-      final position = tester
-          .state<ScrollableState>(
-            find
-                .descendant(of: content, matching: find.byType(Scrollable))
-                .first,
-          )
-          .position;
-      position.jumpTo(position.maxScrollExtent);
-      await tester.pumpAndSettle();
-      expect(tester.getRect(title), headerRect);
-      expect(tester.getRect(strip), stripRect);
-      expect(tester.takeException(), isNull);
-    }
+    await tester.pumpAndSettle();
+    final springChoice = find.text('原有弹簧');
+    await tester.ensureVisible(springChoice);
+    await tester.pumpAndSettle();
+    await tester.tap(springChoice);
+    await tester.pumpAndSettle();
+    final slider = find.byWidgetPredicate(
+      (widget) => widget is Slider && widget.min == .5 && widget.max == 2,
+    );
+    await tester.ensureVisible(slider);
+    await tester.pumpAndSettle();
+    final reset = find.byKey(const ValueKey('reset-wheel-damping-ratio'));
+    expect(tester.widget<TextButton>(reset).onPressed, isNull);
+    expect(find.text('滚轮阻尼比 · 1.30'), findsOneWidget);
+    final control = tester.widget<Slider>(slider);
+    control.onChanged?.call(1.55);
+    await tester.pump();
+    expect(repository.settings.wheelDampingRatio, 1.3);
+    control.onChangeEnd?.call(1.55);
+    await tester.pumpAndSettle();
+    expect(repository.settings.wheelDampingRatio, 1.55);
+    expect(find.text('滚轮阻尼比 · 1.55'), findsOneWidget);
+    final container = ProviderScope.containerOf(tester.element(slider));
+    container.invalidate(settingsControllerProvider);
+    await tester.pumpAndSettle();
+    expect(tester.widget<Slider>(slider).value, 1.55);
+    await tester.ensureVisible(reset);
     await tester.tap(reset);
     await tester.pumpAndSettle();
-    expect(find.byType(AlertDialog), findsOneWidget);
-    await tester.tap(find.text('取消'));
-    await tester.pumpAndSettle();
-    expect(tester.widget<IconButton>(reset).onPressed, isNotNull);
+    expect(repository.settings.wheelDampingRatio, 1.3);
+    expect(find.text('滚轮阻尼比 · 1.30'), findsOneWidget);
+    expect(tester.widget<TextButton>(reset).onPressed, isNull);
     expect(tester.takeException(), isNull);
   });
-
-  testWidgets(
-    'desktop category strip keeps horizontal wheel and local selection',
-    (tester) async {
-      tester.view.physicalSize = const Size(320, 800);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [
-            settingsRepositoryProvider.overrideWithValue(_SettingsRepository()),
-          ],
-          child: MaterialApp(
-            theme: ThemeData(platform: TargetPlatform.windows),
-            home: const Scaffold(body: SettingsScreen()),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final strip = find.byKey(const ValueKey('settings-category-strip'));
-      final position = tester
-          .state<ScrollableState>(
-            find.descendant(of: strip, matching: find.byType(Scrollable)).first,
-          )
-          .position;
-      await tester.sendEventToBinding(
-        PointerScrollEvent(
-          position: tester.getCenter(strip),
-          scrollDelta: const Offset(0, 160),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(position.pixels, greaterThan(0));
-      expect(
-        find.byKey(const PageStorageKey('settings-appearance')),
-        findsOneWidget,
-      );
-      final category = find.byKey(const ValueKey('settings-category-cache'));
-      await tester.ensureVisible(category);
-      await tester.pumpAndSettle();
-      await tester.tap(category);
-      await tester.pumpAndSettle();
-      expect(
-        find.byKey(const PageStorageKey('settings-cache')),
-        findsOneWidget,
-      );
-      expect(find.byKey(const ValueKey('settings-page-title')), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  for (final fail in [false, true]) {
-    testWidgets(
-      'appearance switches wheel animation and rolls back failures: $fail',
-      (tester) async {
-        final repository = _SettingsRepository()
-          ..settings = AppSettings(wheelDampingRatio: .75)
-          ..failSave = fail;
-        await tester.pumpWidget(
-          ProviderScope(
-            overrides: [
-              settingsRepositoryProvider.overrideWithValue(repository),
-            ],
-            child: MaterialApp(
-              builder: AppNoticeHost.builder,
-              home: const Scaffold(body: SettingsScreen()),
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-        final spring = find.widgetWithText(ChoiceChip, '原有弹簧');
-        final chromium = find.widgetWithText(ChoiceChip, 'Chromium 平滑');
-        await tester.ensureVisible(spring);
-        await tester.pumpAndSettle();
-        expect(tester.widget<ChoiceChip>(spring).selected, isTrue);
-        await tester.tap(chromium);
-        await tester.pumpAndSettle();
-        expect(
-          repository.settings.wheelScrollAnimation,
-          fail ? WheelScrollAnimation.spring : WheelScrollAnimation.chromium,
-        );
-        expect(tester.widget<ChoiceChip>(chromium).selected, !fail);
-        expect(repository.settings.wheelDampingRatio, .75);
-        if (fail) {
-          expect(find.text('设置保存失败，请重试'), findsOneWidget);
-        } else {
-          expect(find.text('滚轮阻尼比 · 0.75'), findsNothing);
-          final container = ProviderScope.containerOf(tester.element(spring));
-          container.invalidate(settingsControllerProvider);
-          await tester.pumpAndSettle();
-          expect(tester.widget<ChoiceChip>(chromium).selected, isTrue);
-          await tester.ensureVisible(spring);
-          await tester.pumpAndSettle();
-          await tester.tap(spring);
-          await tester.pumpAndSettle();
-          expect(
-            repository.settings.wheelScrollAnimation,
-            WheelScrollAnimation.spring,
-          );
-          expect(repository.settings.wheelDampingRatio, .75);
-          expect(find.text('滚轮阻尼比 · 0.75'), findsOneWidget);
-        }
-        expect(tester.takeException(), isNull);
-      },
-    );
-  }
-
-  testWidgets(
-    'appearance wheel damping saves, reloads and restores the default',
-    (tester) async {
-      final repository = _SettingsRepository();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
-          child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
-        ),
-      );
-      await tester.pumpAndSettle();
-      final springChoice = find.text('原有弹簧');
-      await tester.ensureVisible(springChoice);
-      await tester.pumpAndSettle();
-      await tester.tap(springChoice);
-      await tester.pumpAndSettle();
-      final slider = find.byWidgetPredicate(
-        (widget) => widget is Slider && widget.min == .5 && widget.max == 2,
-      );
-      await tester.ensureVisible(slider);
-      await tester.pumpAndSettle();
-      final reset = find.byKey(const ValueKey('reset-wheel-damping-ratio'));
-      expect(tester.widget<TextButton>(reset).onPressed, isNull);
-      expect(find.text('滚轮阻尼比 · 1.30'), findsOneWidget);
-      final control = tester.widget<Slider>(slider);
-      control.onChanged?.call(1.55);
-      await tester.pump();
-      expect(repository.settings.wheelDampingRatio, 1.3);
-      control.onChangeEnd?.call(1.55);
-      await tester.pumpAndSettle();
-      expect(repository.settings.wheelDampingRatio, 1.55);
-      expect(find.text('滚轮阻尼比 · 1.55'), findsOneWidget);
-      final container = ProviderScope.containerOf(tester.element(slider));
-      container.invalidate(settingsControllerProvider);
-      await tester.pumpAndSettle();
-      expect(tester.widget<Slider>(slider).value, 1.55);
-      await tester.ensureVisible(reset);
-      await tester.tap(reset);
-      await tester.pumpAndSettle();
-      expect(repository.settings.wheelDampingRatio, 1.3);
-      expect(find.text('滚轮阻尼比 · 1.30'), findsOneWidget);
-      expect(tester.widget<TextButton>(reset).onPressed, isNull);
-      expect(tester.takeException(), isNull);
-    },
-  );
 
   for (final fail in [false, true]) {
     testWidgets(
@@ -919,7 +1377,9 @@ void main() {
             ],
             child: MaterialApp(
               builder: AppNoticeHost.builder,
-              home: const Scaffold(body: SettingsScreen()),
+              home: const Scaffold(
+                body: SettingsScreen(category: SettingsCategory.shortcuts),
+              ),
             ),
           ),
         );
@@ -1051,7 +1511,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.widget<Slider>(slider).value, 240);
     });
-    testWidgets('sponsor button distance saves 240 px (player: $inPlayer)', (
+    testWidgets('sponsor distance and server save (player: $inPlayer)', (
       tester,
     ) async {
       final repository = _SettingsRepository();
@@ -1079,6 +1539,40 @@ void main() {
         await tester.tap(find.text('空降设置'));
         await tester.pumpAndSettle();
       }
+      final serverTile = find.widgetWithText(ListTile, '服务器 URL');
+      await tester.ensureVisible(serverTile);
+      await tester.pumpAndSettle();
+      expect(find.text('使用默认服务器'), findsOneWidget);
+      await tester.tap(serverTile);
+      await tester.pumpAndSettle();
+
+      final dialog = find.widgetWithText(AlertDialog, '空降助手服务器');
+      final field = find.descendant(
+        of: dialog,
+        matching: find.byType(TextFormField),
+      );
+      final save = find.widgetWithText(FilledButton, '保存');
+      await tester.enterText(field, 'example.com');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('请输入有效的 HTTP 或 HTTPS 地址'), findsOneWidget);
+      expect(repository.settings.sponsorBlockServerUrl, isEmpty);
+
+      const customUrl = 'https://example.com/sponsor';
+      await tester.enterText(field, '$customUrl/');
+      await tester.tap(save);
+      await tester.pumpAndSettle();
+      expect(repository.settings.sponsorBlockServerUrl, customUrl);
+      expect(find.text(customUrl), findsOneWidget);
+
+      await tester.tap(serverTile);
+      await tester.pumpAndSettle();
+      await tester.enterText(field, '');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pumpAndSettle();
+      expect(repository.settings.sponsorBlockServerUrl, isEmpty);
+      expect(find.text('使用默认服务器'), findsOneWidget);
+
       final slider = find.byWidgetPredicate(
         (widget) => widget is Slider && widget.max == 240,
       );
@@ -1113,7 +1607,7 @@ void main() {
                           child: const Text('配置'),
                         ),
                       )
-                    : const SettingsScreen(category: SettingsCategory.playback),
+                    : const SettingsScreen(category: SettingsCategory.controls),
               ),
             ),
           ),
@@ -1167,7 +1661,7 @@ void main() {
                         child: const Text('播放配置'),
                       ),
                     )
-                  : const SettingsScreen(category: SettingsCategory.playback),
+                  : const SettingsScreen(category: SettingsCategory.quality),
             ),
           ),
         ),
@@ -1202,8 +1696,8 @@ void main() {
       }
       expect(find.text('直播默认清晰度'), findsOneWidget);
       final liveDropdown = find.byKey(const ValueKey('preferred-live-quality'));
+
       for (final (label, quality) in [('自动', 0), ('超清', 250)]) {
-        final choice = find.widgetWithText(ChoiceChip, label);
         if (inPlayer) {
           await Scrollable.ensureVisible(
             tester.element(liveDropdown),
@@ -1214,9 +1708,7 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text(label).last);
         } else {
-          await tester.ensureVisible(choice);
-          await tester.pumpAndSettle();
-          await tester.tap(choice);
+          await chooseSetting(tester, '直播默认清晰度', label);
         }
         await tester.pumpAndSettle();
         expect(repository.settings.preferredLiveQuality, quality);
@@ -1232,7 +1724,14 @@ void main() {
             quality,
           );
         } else {
-          expect(tester.widget<ChoiceChip>(choice).selected, isTrue);
+          expect(
+            tester
+                .widget<SettingChoice<int>>(
+                  find.widgetWithText(SettingChoice<int>, '直播默认清晰度'),
+                )
+                .value,
+            quality,
+          );
         }
       }
       final videoTile = find.widgetWithText(ListTile, '视频默认清晰度');
@@ -1257,10 +1756,7 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('720P60').last);
       } else {
-        final videoChoice = find.widgetWithText(ChoiceChip, '720P60');
-        await tester.ensureVisible(videoChoice);
-        await tester.pumpAndSettle();
-        await tester.tap(videoChoice);
+        await chooseSetting(tester, '视频默认清晰度', '720P60');
       }
       await tester.pumpAndSettle();
       expect(repository.settings.preferredQuality, 74);
@@ -1320,24 +1816,23 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final toggle = find.byType(DropdownButton<PlaybackMode>);
+    final toggle = find.byType(SettingChoice<PlaybackMode>);
     expect(
-      tester.widget<DropdownButton<PlaybackMode>>(toggle).value,
+      tester.widget<SettingChoice<PlaybackMode>>(toggle).value,
       PlaybackMode.pause,
     );
     await tester.ensureVisible(toggle);
     await tester.pumpAndSettle();
+    expect(find.textContaining('精选和上下滑单独设置'), findsOneWidget);
     for (final mode in PlaybackMode.values) {
-      await tester.tap(toggle);
-      await tester.pumpAndSettle();
-      await tester.tap(find.text(mode.label).last);
-      await tester.pumpAndSettle();
+      await chooseSetting(tester, '播放模式', mode.label);
+
       expect(repository.settings.playbackMode, mode);
       expect(repository.settings.autoPlay, isTrue);
       ProviderScope.containerOf(tester.element(toggle))
           .invalidate(settingsControllerProvider);
       await tester.pumpAndSettle();
-      expect(tester.widget<DropdownButton<PlaybackMode>>(toggle).value, mode);
+      expect(tester.widget<SettingChoice<PlaybackMode>>(toggle).value, mode);
     }
   });
   for (final failSave in [false, true]) {
@@ -1359,67 +1854,116 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        final toggle = find.widgetWithText(SwitchListTile, '连续播放相关视频');
-        expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
+        final toggle = find.text('连续播放顺序');
+        expect(find.text('分 P → 视频列表 → 视频合集'), findsOneWidget);
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         await tester.tap(toggle);
         await tester.pumpAndSettle();
+        final related = find.byKey(const ValueKey('continuation-related'));
+        await tester.ensureVisible(related);
+        await tester.pumpAndSettle();
+        await tester.tap(related);
+        await tester.tap(find.widgetWithText(FilledButton, '确定'));
+        await tester.pumpAndSettle();
         expect(repository.settings.continuousRelatedPlayback, !failSave);
+        expect(repository.settings.playbackMode, PlaybackMode.pause);
         expect(repository.settings.continuousPlayback, isFalse);
         expect(repository.settings.autoPlay, isTrue);
         ProviderScope.containerOf(tester.element(toggle))
             .invalidate(settingsControllerProvider);
         await tester.pumpAndSettle();
-        expect(tester.widget<SwitchListTile>(toggle).value, !failSave);
+        expect(
+          find.text(
+            failSave ? '分 P → 视频列表 → 视频合集' : '分 P → 视频列表 → 视频合集 → 相关推荐',
+          ),
+          findsOneWidget,
+        );
       },
     );
   }
   for (final inPlayer in [false, true]) {
-    testWidgets('player control modes save and reload (player: $inPlayer)', (
-      tester,
-    ) async {
-      final repository = _SettingsRepository();
-      await tester.pumpWidget(
-        ProviderScope(
-          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
-          child: MaterialApp(
-            home: Scaffold(
-              body: inPlayer
-                  ? Builder(
-                      builder: (context) => ElevatedButton(
-                        onPressed: () => showPlayerSettings(context),
-                        child: const Text('播放配置'),
-                      ),
-                    )
-                  : const SettingsScreen(category: SettingsCategory.playback),
+    testWidgets(
+      'control mode and double tap save independently (player: $inPlayer)',
+      (tester) async {
+        final repository = _SettingsRepository();
+        await tester.pumpWidget(
+          ProviderScope(
+            overrides: [
+              settingsRepositoryProvider.overrideWithValue(repository),
+            ],
+            child: MaterialApp(
+              builder: AppNoticeHost.builder,
+              home: Scaffold(
+                body: inPlayer
+                    ? Builder(
+                        builder: (context) => ElevatedButton(
+                          onPressed: () => showPlayerSettings(context),
+                          child: const Text('播放配置'),
+                        ),
+                      )
+                    : const SettingsScreen(category: SettingsCategory.controls),
+              ),
             ),
           ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      if (inPlayer) {
-        await tester.tap(find.text('播放配置'));
+        );
         await tester.pumpAndSettle();
-      }
-      final click = find.widgetWithText(ChoiceChip, '点击');
-      final dynamic = find.widgetWithText(ChoiceChip, '动态');
-      expect(tester.widget<ChoiceChip>(click).selected, isTrue);
-      for (final (choice, mode) in [
-        (dynamic, PlayerControlsMode.dynamic),
-        (click, PlayerControlsMode.click),
-      ]) {
-        await tester.ensureVisible(choice);
-        await tester.tap(choice);
-        await tester.pumpAndSettle();
-        expect(repository.settings.playerControlsMode, mode);
-        final container = ProviderScope.containerOf(tester.element(choice));
-        container.invalidate(settingsControllerProvider);
-        await tester.pumpAndSettle();
-        expect(tester.widget<ChoiceChip>(choice).selected, isTrue);
-      }
-      expect(tester.takeException(), isNull);
-    });
+        if (inPlayer) {
+          await tester.tap(find.text('播放配置'));
+          await tester.pumpAndSettle();
+        }
+        final click = find.widgetWithText(ChoiceChip, '点击');
+        final dynamic = find.widgetWithText(ChoiceChip, '动态');
+        final playPause = find.widgetWithText(ChoiceChip, '播放／暂停');
+        final fullscreen = find.widgetWithText(ChoiceChip, '切换全屏');
+        expect(tester.widget<ChoiceChip>(click).selected, isTrue);
+        expect(tester.widget<ChoiceChip>(fullscreen).selected, isTrue);
+        Future<void> choose(Finder choice, {bool succeeds = true}) async {
+          await Scrollable.ensureVisible(tester.element(choice), alignment: .5);
+          await tester.pumpAndSettle();
+          await tester.tap(choice);
+          await tester.pumpAndSettle();
+          expect(tester.widget<ChoiceChip>(choice).selected, succeeds);
+          if (!succeeds) {
+            expect(find.text('设置保存失败，请重试'), findsOneWidget);
+          }
+          final container = ProviderScope.containerOf(tester.element(choice));
+          container.invalidate(settingsControllerProvider);
+          await tester.pumpAndSettle();
+          expect(tester.widget<ChoiceChip>(choice).selected, succeeds);
+        }
+
+        await choose(dynamic);
+        expect(
+          repository.settings.playerControlsMode,
+          PlayerControlsMode.dynamic,
+        );
+        expect(find.textContaining('单击视频画面播放或暂停'), findsOneWidget);
+        await choose(playPause);
+        expect(
+          repository.settings.playerDoubleTapAction,
+          PlayerDoubleTapAction.playPause,
+        );
+        expect(tester.widget<ChoiceChip>(dynamic).selected, isTrue);
+        expect(find.text('单击画面显示或隐藏控件。'), findsOneWidget);
+        await choose(click);
+        expect(
+          repository.settings.playerControlsMode,
+          PlayerControlsMode.click,
+        );
+        expect(tester.widget<ChoiceChip>(playPause).selected, isTrue);
+        await choose(fullscreen);
+        expect(
+          repository.settings.playerDoubleTapAction,
+          PlayerDoubleTapAction.toggleFullscreen,
+        );
+        expect(find.text('单击画面显示或隐藏控件。'), findsOneWidget);
+        repository.failSave = true;
+        await choose(playPause, succeeds: false);
+        expect(tester.widget<ChoiceChip>(fullscreen).selected, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
   testWidgets('playback CDN choices persist and default to automatic', (
     tester,
@@ -1430,7 +1974,7 @@ void main() {
         overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
         child: const MaterialApp(
           home: Scaffold(
-            body: SettingsScreen(category: SettingsCategory.playback),
+            body: SettingsScreen(category: SettingsCategory.cache),
           ),
         ),
       ),
@@ -1456,72 +2000,172 @@ void main() {
     }
     expect(tester.takeException(), isNull);
   });
-  testWidgets('appearance sets each playback page split style independently', (
+  testWidgets('settings save independent card cover ratios', (tester) async {
+    final repository = _SettingsRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(category: SettingsCategory.layout),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    const labels = {
+      CardCoverGroup.home: '首页卡片封面比例',
+      CardCoverGroup.videoDynamic: '动态卡片封面比例',
+      CardCoverGroup.mine: '我的卡片封面比例',
+    };
+    Finder choice(CardCoverGroup group, String label) => find.descendant(
+      of: find
+          .ancestor(
+            of: find.text(labels[group]!),
+            matching: find.byType(SettingControlRow),
+          )
+          .first,
+      matching: find.widgetWithText(ChoiceChip, label),
+    );
+    for (final group in labels.keys) {
+      expect(tester.widget<ChoiceChip>(choice(group, '16:9')).selected, isTrue);
+      for (final (label, ratio) in [
+        ('4:3', CardCoverRatio.standard),
+        ('16:9', CardCoverRatio.widescreen),
+      ]) {
+        final chip = choice(group, label);
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+        for (final page in labels.keys) {
+          expect(
+            repository.settings.responsiveLayout.cardCoverRatioFor(page),
+            page == group ? ratio : CardCoverRatio.widescreen,
+          );
+        }
+        expect(tester.widget<ChoiceChip>(chip).selected, isTrue);
+      }
+    }
+  });
+
+  testWidgets('settings save the shared playback sidebar width on release', (
     tester,
   ) async {
     final repository = _SettingsRepository();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
-        child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(category: SettingsCategory.controls),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
-    Finder choice(String group, String title) => find.descendant(
-      of: find
-          .ancestor(of: find.text(group), matching: find.byType(Column))
-          .first,
-      matching: find.widgetWithText(ChoiceChip, title),
+    final slider = find.byWidgetPredicate(
+      (widget) => widget is Slider && widget.min == 300 && widget.max == 420,
     );
-    const choices = [
-      ('视频页左右布局样式', '信息在下方'),
-      ('番剧页左右布局样式', '自动'),
-      ('直播页左右布局样式', '信息在下方'),
-    ];
-    for (final (group, _) in choices) {
-      expect(
-        tester.widget<ChoiceChip>(choice(group, '信息在右侧')).selected,
-        isTrue,
-      );
-    }
-    for (final (group, label) in choices) {
-      final chip = choice(group, label);
-      await tester.ensureVisible(chip);
-      await tester.pumpAndSettle();
-      await tester.tap(chip);
-      await tester.pumpAndSettle();
-    }
-    expect(repository.settings.responsiveLayout.playbackSplitStyles, {
-      PlaybackSplitPage.video: PlaybackSplitStyle.below,
-      PlaybackSplitPage.pgc: PlaybackSplitStyle.automatic,
-      PlaybackSplitPage.live: PlaybackSplitStyle.below,
-    });
-    for (final (group, label) in choices) {
-      expect(tester.widget<ChoiceChip>(choice(group, label)).selected, isTrue);
-    }
-    final right = choice('直播页左右布局样式', '信息在右侧');
-    await tester.ensureVisible(right);
+    await tester.ensureVisible(slider);
     await tester.pumpAndSettle();
-    await tester.tap(right);
+    final control = tester.widget<Slider>(slider);
+    expect(control.value, 380);
+    expect(control.divisions, 12);
+    control.onChanged!(300);
+    await tester.pump();
+    expect(find.text('播放页右侧栏宽度 · 300 逻辑像素'), findsOneWidget);
+    expect(repository.settings.responsiveLayout.playbackSidebarWidth, 380);
+    control.onChangeEnd!(300);
     await tester.pumpAndSettle();
-    expect(repository.settings.responsiveLayout.playbackSplitStyles, {
-      PlaybackSplitPage.video: PlaybackSplitStyle.below,
-      PlaybackSplitPage.pgc: PlaybackSplitStyle.automatic,
-      PlaybackSplitPage.live: PlaybackSplitStyle.right,
-    });
+    expect(repository.settings.responsiveLayout.playbackSidebarWidth, 300);
+    expect(tester.widget<Slider>(slider).value, 300);
   });
 
-  testWidgets('appearance saves each navigation mode', (tester) async {
+  testWidgets(
+    'player controls set the split style independently for each page',
+    (tester) async {
+      final repository = _SettingsRepository();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+          child: const MaterialApp(
+            home: Scaffold(
+              body: SettingsScreen(category: SettingsCategory.controls),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder choice(String group, String title) => find.descendant(
+        of: find
+            .ancestor(
+              of: find.text(group),
+              matching: find.byType(SettingControlRow),
+            )
+            .first,
+        matching: find.widgetWithText(ChoiceChip, title),
+      );
+      const choices = [
+        ('视频页左右布局样式', '信息在下方'),
+        ('番剧页左右布局样式', '自动'),
+        ('直播页左右布局样式', '信息在下方'),
+      ];
+      for (final (group, _) in choices) {
+        expect(
+          tester.widget<ChoiceChip>(choice(group, '信息在右侧')).selected,
+          isTrue,
+        );
+      }
+      for (final (group, label) in choices) {
+        final chip = choice(group, label);
+        await tester.ensureVisible(chip);
+        await tester.pumpAndSettle();
+        await tester.tap(chip);
+        await tester.pumpAndSettle();
+      }
+      expect(repository.settings.responsiveLayout.playbackSplitStyles, {
+        PlaybackSplitPage.video: PlaybackSplitStyle.below,
+        PlaybackSplitPage.pgc: PlaybackSplitStyle.automatic,
+        PlaybackSplitPage.live: PlaybackSplitStyle.below,
+      });
+      for (final (group, label) in choices) {
+        expect(
+          tester.widget<ChoiceChip>(choice(group, label)).selected,
+          isTrue,
+        );
+      }
+      final right = choice('直播页左右布局样式', '信息在右侧');
+      await tester.ensureVisible(right);
+      await tester.pumpAndSettle();
+      await tester.tap(right);
+      await tester.pumpAndSettle();
+      expect(repository.settings.responsiveLayout.playbackSplitStyles, {
+        PlaybackSplitPage.video: PlaybackSplitStyle.below,
+        PlaybackSplitPage.pgc: PlaybackSplitStyle.automatic,
+        PlaybackSplitPage.live: PlaybackSplitStyle.right,
+      });
+    },
+  );
+
+  testWidgets('settings save each navigation mode', (tester) async {
     final repository = _SettingsRepository();
     await tester.pumpWidget(
       ProviderScope(
         overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
-        child: const MaterialApp(home: Scaffold(body: SettingsScreen())),
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(category: SettingsCategory.layout),
+          ),
+        ),
       ),
     );
     await tester.pumpAndSettle();
     final barModeGroup = find
-        .ancestor(of: find.text('导航栏模式'), matching: find.byType(Column))
+        .ancestor(
+          of: find.text('导航栏模式'),
+          matching: find.byType(SettingControlRow),
+        )
         .first;
     expect(
       tester
@@ -1563,13 +2207,21 @@ void main() {
             ],
             child: const MaterialApp(
               home: Scaffold(
-                body: SettingsScreen(category: SettingsCategory.playback),
+                body: SettingsScreen(category: SettingsCategory.layout),
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
         final toggle = find.widgetWithText(SwitchListTile, '允许多个标签页同时播放');
+        final limit = find.byWidgetPredicate(
+          (widget) => widget is Slider && widget.min == 0 && widget.max == 64,
+        );
+        expect(find.text('多标签页播放容量 · 16 个'), findsOneWidget);
+        expect(
+          tester.widget<Slider>(limit).onChanged != null,
+          mode == WorkspaceNavigationMode.multipleTabs,
+        );
         await tester.ensureVisible(toggle);
         await tester.pumpAndSettle();
         expect(tester.widget<SwitchListTile>(toggle).value, isFalse);
@@ -1594,8 +2246,20 @@ void main() {
         await tester.tap(toggle);
         await tester.pumpAndSettle();
         expect(repository.settings.allowConcurrentPlayback, isTrue);
+        tester.widget<Slider>(limit).onChangeEnd!(8);
+        await tester.pumpAndSettle();
+        expect(repository.settings.playbackTabLimit, 8);
+        tester.widget<Slider>(limit).onChanged!(0);
+        await tester.pump();
+        expect(find.text('多标签页播放容量 · 无限制'), findsOneWidget);
+        expect(repository.settings.playbackTabLimit, 8);
+        tester.widget<Slider>(limit).onChangeEnd!(0);
+        await tester.pumpAndSettle();
+        expect(repository.settings.playbackTabLimit, 0);
         await controller.setNavigationMode(WorkspaceNavigationMode.dualTabs);
         await tester.pumpAndSettle();
+        expect(tester.widget<Slider>(limit).onChanged, isNull);
+        expect(find.text('多标签页播放容量 · 无限制'), findsOneWidget);
         expect(tester.widget<SwitchListTile>(toggle).onChanged, isNull);
         expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
         await controller.setNavigationMode(
@@ -1606,6 +2270,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.widget<SwitchListTile>(toggle).onChanged, isNotNull);
         expect(tester.widget<SwitchListTile>(toggle).value, isTrue);
+        expect(tester.widget<Slider>(limit).value, 0);
         expect(tester.takeException(), isNull);
       },
     );
@@ -1760,7 +2425,7 @@ void main() {
         overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
         child: const MaterialApp(
           home: Scaffold(
-            body: SettingsScreen(category: SettingsCategory.playback),
+            body: SettingsScreen(category: SettingsCategory.quality),
           ),
         ),
       ),
@@ -1770,13 +2435,10 @@ void main() {
       ('H.265 / HEVC', VideoCodecPreference.hevc),
       ('AV1', VideoCodecPreference.av1),
     ]) {
-      final choice = find.widgetWithText(ChoiceChip, label);
-      await tester.ensureVisible(choice);
-      await tester.pumpAndSettle();
-      await tester.tap(choice);
-      await tester.pumpAndSettle();
+      await chooseSetting(tester, '优先视频编码', label);
+
       expect(repository.settings.preferredVideoCodec, codec);
-      expect(tester.widget<ChoiceChip>(choice).selected, isTrue);
+      expect(find.text(label), findsOneWidget);
     }
     final software = find.widgetWithText(ChoiceChip, '软件解码');
     await tester.ensureVisible(software);
@@ -1788,7 +2450,7 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('default volume saves a continuous dragged value', (
+  testWidgets('featured autoplay saves independently of regular autoplay', (
     tester,
   ) async {
     final repository = _SettingsRepository();
@@ -1803,7 +2465,77 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final slider = find.byType(Slider);
+    final featured = find.widgetWithText(SwitchListTile, '精选／上下滑自动播放');
+    await tester.ensureVisible(featured);
+    await tester.pumpAndSettle();
+    await tester.tap(featured);
+    await tester.pumpAndSettle();
+    expect(repository.settings.featuredAutoPlay, isFalse);
+    expect(repository.settings.autoPlay, isTrue);
+    expect(tester.widget<SwitchListTile>(featured).value, isFalse);
+    final advance = find.widgetWithText(SwitchListTile, '精选／上下滑自动连播');
+    await tester.ensureVisible(advance);
+    await tester.pumpAndSettle();
+    await tester.tap(advance);
+    await tester.pumpAndSettle();
+    expect(repository.settings.featuredAutoAdvance, isTrue);
+    expect(repository.settings.featuredAutoPlay, isFalse);
+    expect(repository.settings.playbackMode, PlaybackMode.pause);
+  });
+
+  testWidgets('featured overlay background slider saves 0–100 percent', (
+    tester,
+  ) async {
+    final repository = _SettingsRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(category: SettingsCategory.controls),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final slider = find.byWidgetPredicate(
+      (widget) => widget is Slider && widget.divisions == 100,
+    );
+    await tester.ensureVisible(slider);
+    final initial = tester.widget<Slider>(slider);
+    expect(initial.min, 0);
+    expect(initial.max, 100);
+    expect(initial.value, 54);
+    for (final opacity in [0.0, 100.0]) {
+      final control = tester.widget<Slider>(slider);
+      control.onChanged!(opacity);
+      await tester.pump();
+      expect(find.text('精选／上下滑背景不透明度 · ${opacity.toInt()}%'), findsOneWidget);
+      control.onChangeEnd!(opacity);
+      await tester.pumpAndSettle();
+      expect(repository.settings.featuredOverlayBackgroundOpacity, opacity);
+      expect(tester.widget<Slider>(slider).value, opacity);
+    }
+  });
+
+  testWidgets('default volume saves a continuous dragged value', (
+    tester,
+  ) async {
+    final repository = _SettingsRepository();
+    await tester.pumpWidget(
+      ProviderScope(
+        overrides: [settingsRepositoryProvider.overrideWithValue(repository)],
+        child: const MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(category: SettingsCategory.quality),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final slider = find.byWidgetPredicate(
+      (widget) => widget is Slider && widget.divisions == null,
+    );
     await tester.ensureVisible(slider);
     await tester.pumpAndSettle();
     expect(tester.widget<Slider>(slider).divisions, isNull);
@@ -1861,35 +2593,24 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      expect(
-        tester
-            .widget<ChoiceChip>(
-              find.widgetWithText(ChoiceChip, 'HarmonyOS Sans'),
-            )
-            .selected,
-        isTrue,
-      );
+      expect(find.text('抖音美好体'), findsOneWidget);
+
       expect(find.text('自动播放'), findsNothing);
-      await tester.ensureVisible(find.widgetWithText(ChoiceChip, '系统默认'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.widgetWithText(ChoiceChip, '系统默认'));
-      await tester.pumpAndSettle();
+      await chooseSetting(tester, '界面字体', '系统默认');
+
       expect(repository.settings.font, AppFontPreference.system);
-      expect(
-        BiliTheme.light().textTheme.bodyMedium?.fontFamily,
-        'HarmonyOS Sans',
-      );
-      expect(
-        BiliTheme.dark().textTheme.bodyMedium?.fontFamily,
-        'HarmonyOS Sans',
-      );
+      expect(BiliTheme.light().textTheme.bodyMedium?.fontFamily, 'Douyin Sans');
+      expect(BiliTheme.dark().textTheme.bodyMedium?.fontFamily, 'Douyin Sans');
       expect(
         BiliTheme.light(font: repository.settings.font)
             .textTheme
             .bodyMedium
             ?.fontFamily,
-        isNot('HarmonyOS Sans'),
+        isNot('Douyin Sans'),
       );
+      await chooseSetting(tester, '界面字体', '抖音美好体');
+
+      expect(repository.settings.font, AppFontPreference.douyinSans);
     },
   );
   testWidgets('default playback speed uses fixed choices including 3.0x', (
@@ -1907,14 +2628,19 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final rate = find.widgetWithText(ChoiceChip, '3.0x');
-    await tester.ensureVisible(rate);
-    await tester.pumpAndSettle();
-    await tester.tap(rate);
-    await tester.pumpAndSettle();
+    await chooseSetting(tester, '默认播放倍速', '3.0x');
+
     expect(repository.settings.defaultPlaybackRate, 3);
-    expect(tester.widget<ChoiceChip>(rate).selected, isTrue);
-    expect(find.widgetWithText(ChoiceChip, '1.75x'), findsNothing);
+    expect(find.widgetWithText(SettingChoice<double>, '3.0x'), findsOneWidget);
+    expect(
+      tester
+          .widget<SettingChoice<double>>(
+            find.widgetWithText(SettingChoice<double>, '默认播放倍速'),
+          )
+          .choices,
+      isNot(contains(1.75)),
+    );
+
     expect(tester.takeException(), isNull);
   });
   testWidgets('theme choices wrap at large text and still save changes', (
@@ -1935,7 +2661,9 @@ void main() {
           theme: BiliTheme.light(),
           home: const MediaQuery(
             data: MediaQueryData(textScaler: TextScaler.linear(2)),
-            child: Scaffold(body: SettingsScreen()),
+            child: Scaffold(
+              body: SettingsScreen(category: SettingsCategory.appearance),
+            ),
           ),
         ),
       ),
@@ -1947,22 +2675,17 @@ void main() {
       await tester.pumpAndSettle();
       final reset = find.byKey(const ValueKey('reset-settings'));
       final export = find.byKey(const ValueKey('export-logs'));
-      final strip = find.byKey(const ValueKey('settings-category-strip'));
-      for (final button in [reset, export]) {
-        final rect = tester.getRect(button);
-        expect(button.hitTestable(), findsOneWidget);
-        expect(rect.left, greaterThanOrEqualTo(20));
-        expect(rect.right, lessThanOrEqualTo(width - 20));
-        expect(rect.bottom, lessThanOrEqualTo(tester.getTopLeft(strip).dy));
-      }
-      expect(tester.getRect(reset).overlaps(tester.getRect(export)), isFalse);
+      final more = find.byKey(const ValueKey('settings-more'));
       final title = find.byKey(const ValueKey('settings-page-title'));
-      expect(tester.getCenter(reset).dy, tester.getCenter(title).dy);
-      expect(tester.getCenter(export).dy, tester.getCenter(title).dy);
-      if (width < 1200) {
-        expect(findMaterialTooltip('恢复默认设置'), findsOneWidget);
-        expect(findMaterialTooltip('导出日志'), findsOneWidget);
+      for (final button in width < 1200 ? [more] : [reset, export]) {
+        expect(button.hitTestable(), findsOneWidget);
+        expect(tester.getCenter(button).dy, tester.getCenter(title).dy);
+        expect(tester.getRect(button).right, lessThanOrEqualTo(width));
       }
+      if (width >= 1200) {
+        expect(tester.getRect(reset).overlaps(tester.getRect(export)), isFalse);
+      }
+
       expect(tester.takeException(), isNull);
     }
     final darkChoice = find.widgetWithText(ChoiceChip, '深色');
@@ -1978,6 +2701,13 @@ void main() {
     await tester.tap(darkChoice);
     await tester.pumpAndSettle();
     expect(repository.settings.theme, AppThemePreference.dark);
+    final neutral = find.widgetWithText(ChoiceChip, '中性深灰');
+    await tester.ensureVisible(neutral);
+    await tester.pumpAndSettle();
+    await tester.tap(neutral);
+    await tester.pumpAndSettle();
+    expect(repository.settings.theme, AppThemePreference.darkNeutral);
+    expect(tester.widget<ChoiceChip>(neutral).selected, isTrue);
     expect(tester.takeException(), isNull);
   });
   testWidgets('failed save rolls back visible preference and shows feedback', (
@@ -1994,10 +2724,10 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    final dark = find.widgetWithText(ChoiceChip, '深色');
-    await tester.ensureVisible(dark);
+    final neutral = find.widgetWithText(ChoiceChip, '中性深灰');
+    await tester.ensureVisible(neutral);
     await tester.pumpAndSettle();
-    await tester.tap(dark);
+    await tester.tap(neutral);
     await tester.pumpAndSettle();
     expect(repository.settings.theme, AppThemePreference.system);
     expect(

@@ -11,31 +11,37 @@ dependencies:
   ffi: 2.2.0
   media_kit:
     git:
-      url: https://github.com/Predidit/media-kit.git
+      url: https://github.com/CKopoer/media-kit.git
       path: media_kit
-      ref: 484639aca5ffc754a65876c22f01dbb070225732
+      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
   media_kit_video:
     git:
-      url: https://github.com/Predidit/media-kit.git
+      url: https://github.com/CKopoer/media-kit.git
       path: media_kit_video
-      ref: 484639aca5ffc754a65876c22f01dbb070225732
+      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
+  wakelock_plus: 1.8.1
 
 # Pub ignores overrides from transitive packages; repeat these in the app.
 dependency_overrides:
   wakelock_plus: 1.8.1
   media_kit:
     git:
-      url: https://github.com/Predidit/media-kit.git
+      url: https://github.com/CKopoer/media-kit.git
       path: media_kit
-      ref: 484639aca5ffc754a65876c22f01dbb070225732
+      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
   media_kit_video:
     git:
-      url: https://github.com/Predidit/media-kit.git
+      url: https://github.com/CKopoer/media-kit.git
       path: media_kit_video
-      ref: 484639aca5ffc754a65876c22f01dbb070225732
+      ref: f982c315a7720bf59448dd3f51d9cba1aa300da0
+
+flutter:
+  assets:
+    - assets/anime4k/
 
 dev_dependencies:
   material_ui: 1.11.0
+  wakelock_plus_platform_interface: 1.7.0
   flutter_test:
     sdk: flutter
   flutter_lints: 6.0.0

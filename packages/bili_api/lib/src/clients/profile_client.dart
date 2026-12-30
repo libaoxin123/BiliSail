@@ -92,6 +92,7 @@ final class ProfileClient {
     String id, {
     required bool isSeries,
     required int page,
+    bool reverse = false,
     ApiRequestContext? context,
   }) async {
     _id(mid);
@@ -109,14 +110,14 @@ final class ProfileClient {
               'series_id': id,
               'pn': '$page',
               'ps': '$_size',
-              'sort': 'asc',
+              'sort': reverse ? 'asc' : 'desc',
             }
           : {
               'mid': mid,
               'season_id': id,
               'page_num': '$page',
               'page_size': '$_size',
-              'sort_reverse': 'false',
+              'sort_reverse': '$reverse',
             },
       context,
     );
@@ -507,10 +508,7 @@ final class ProfileClient {
           'order': 'desc',
           if (orderType.isNotEmpty) 'order_type': orderType,
         }, context);
-    final items = _list(data['list'], e).map((v) => _relation(v, e)).toList();
-    final total = _number(data['total']);
-    if (total == null || total < 0) _fail(e);
-    return _paged(items, page, total);
+    return _relationPage(data, page, e);
   }
 
   Future<ApiPage<ApiProfileEntry>> searchFollowing(
@@ -609,11 +607,12 @@ final class ProfileClient {
   static ApiProfileEntry _relation(Object? value, String e) {
     final item = _map(value, e);
     final id = _key(item['mid'], e);
+    final name = item['uname'];
     return ApiProfileEntry(
       id: id,
       kind: ApiProfileEntryKind.user,
       userMid: id,
-      title: _text(item['uname'], e),
+      title: name is String && name.trim().isEmpty ? 'UID $id' : _text(name, e),
       subtitle: _string(item['sign']),
       coverUrl: _uri(item['face']),
     );
@@ -652,6 +651,7 @@ final class ProfileClient {
     }
     final video = ApiVideoSummary(
       access: parseVideoAccess(item),
+      partCount: _number(item['videos']),
       bvid: bvid,
       title: title,
       coverUrl: _uri(item['pic']),

@@ -10,6 +10,8 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import '../../support/settings_snapshot.dart';
+
 void main() {
   Iterable<PlaybackSplitStyle> splitStyles(ResponsiveLayoutSettings settings) =>
       PlaybackSplitPage.values.map(settings.playbackSplitStyleFor);
@@ -22,6 +24,7 @@ void main() {
         expect(settings.responsiveLayout.navigationBarBreakpoint, 600);
         expect(settings.responsiveLayout.sidebarExpandedWidth, 1600);
         expect(settings.responsiveLayout.playbackSideBySideWidth, 1000);
+        expect(settings.responsiveLayout.playbackSidebarWidth, 380);
         expect(settings.responsiveLayout.articleWidthFraction, isNull);
         expect(
           splitStyles(settings.responsiveLayout),
@@ -31,7 +34,7 @@ void main() {
       final source = [...ResponsiveLayoutSettings.defaultVideoGridMinWidths];
       final custom = ResponsiveLayoutSettings(videoGridMinWidths: source);
       source[0] = 9999;
-      expect(custom.videoGridMinWidths?.first, 300);
+      expect(custom.videoGridMinWidths?.first, 286);
       expect(splitStyles(custom), everyElement(PlaybackSplitStyle.right));
       final styles = {PlaybackSplitPage.video: PlaybackSplitStyle.below};
       final styled = custom.copyWith(playbackSplitStyles: styles);
@@ -62,10 +65,12 @@ void main() {
         navigationBarBreakpoint: 319,
         sidebarExpandedWidth: 599,
         playbackSideBySideWidth: 6001,
+        playbackSidebarWidth: 299,
       );
       expect(invalid.navigationBarBreakpoint, 600);
       expect(invalid.sidebarExpandedWidth, 1600);
       expect(invalid.playbackSideBySideWidth, 1000);
+      expect(invalid.playbackSidebarWidth, 380);
       expect(custom.copyWith(resetVideoGrid: true).videoGridMinWidths, isNull);
     },
   );
@@ -79,8 +84,64 @@ void main() {
     });
     tearDown(() => database.close());
 
+    test(
+      'cover ratios migrate the saved global choice and round-trip per group',
+      () async {
+        Future<void> writeLayout(Object? layout) => database.writeSetting(
+          'preferences.v1',
+          jsonEncode({'schemaVersion': 58, 'responsiveLayout': layout}),
+        );
+        Future<List<CardCoverRatio>> readRatios() async {
+          final settings = (await repository.load()).responsiveLayout;
+          return CardCoverGroup.values.map(settings.cardCoverRatioFor).toList();
+        }
+
+        expect(await readRatios(), everyElement(CardCoverRatio.widescreen));
+        for (final layout in [
+          null,
+          {},
+          {'cardCoverRatio': 4 / 3},
+          {'cardCoverRatios': 'invalid'},
+        ]) {
+          await writeLayout(layout);
+          expect(await readRatios(), everyElement(CardCoverRatio.widescreen));
+        }
+        for (final ratio in CardCoverRatio.values) {
+          await writeLayout({'cardCoverRatio': ratio.name});
+          expect(await readRatios(), everyElement(ratio));
+        }
+
+        final migrated = await repository.load();
+        await repository.save(
+          migrated.copyWith(
+            responsiveLayout: migrated.responsiveLayout.copyWith(
+              cardCoverRatios: {
+                ...migrated.responsiveLayout.cardCoverRatios,
+                CardCoverGroup.mine: CardCoverRatio.widescreen,
+              },
+            ),
+          ),
+        );
+        expect(await readRatios(), [
+          CardCoverRatio.standard,
+          CardCoverRatio.standard,
+          CardCoverRatio.widescreen,
+        ]);
+
+        await writeLayout({
+          'cardCoverRatios': {'home': 'unknown', 'videoDynamic': 'standard'},
+        });
+        expect(await readRatios(), [
+          CardCoverRatio.widescreen,
+          CardCoverRatio.standard,
+          CardCoverRatio.widescreen,
+        ]);
+      },
+    );
+
     test('old sidebar thresholds are retained separately from the new navigation threshold', () async {
       final widths = [...ResponsiveLayoutSettings.defaultVideoGridMinWidths]
+        ..[0] = 300
         ..[2] = 1000;
       await database.writeSetting(
         'preferences.v1',
@@ -130,10 +191,12 @@ void main() {
           null,
           'invalid',
           <String, Object?>{},
+          {'videoSidebarWidth': 260},
           {
             'videoGridMinWidths': [300, 300],
             'navigationBarBreakpoint': 319,
             'playbackSideBySideWidth': '900',
+            'videoSidebarWidth': '420',
             'playbackSplitStyle': 'bogus',
           },
           {
@@ -144,6 +207,7 @@ void main() {
             ],
             'navigationBarBreakpoint': 7000,
             'playbackSideBySideWidth': -1,
+            'videoSidebarWidth': 421,
             'playbackSplitStyle': 2,
           },
         ]) {
@@ -160,6 +224,7 @@ void main() {
           expect(loaded.responsiveLayout.videoGridMinWidths, isNull);
           expect(loaded.responsiveLayout.navigationBarBreakpoint, 600);
           expect(loaded.responsiveLayout.playbackSideBySideWidth, 1000);
+          expect(loaded.responsiveLayout.playbackSidebarWidth, 380);
           expect(
             splitStyles(loaded.responsiveLayout),
             everyElement(PlaybackSplitStyle.right),
@@ -174,6 +239,7 @@ void main() {
         final partial = (await repository.load()).responsiveLayout;
         expect(partial.navigationBarBreakpoint, 1280);
         expect(partial.playbackSideBySideWidth, 1000);
+        expect(partial.playbackSidebarWidth, 380);
         expect(partial.videoGridMinWidths, isNull);
       },
     );
@@ -196,25 +262,40 @@ void main() {
     );
 
     test(
-      'different page styles round trip alongside the shared width',
+      'the saved video sidebar width is reused by the shared preference',
       () async {
+        await database.writeSetting(
+          'preferences.v1',
+          jsonEncode({
+            'schemaVersion': 64,
+            'responsiveLayout': {'videoSidebarWidth': 400},
+          }),
+        );
+        expect(
+          (await repository.load()).responsiveLayout.playbackSidebarWidth,
+          400,
+        );
         const styles = {
           PlaybackSplitPage.video: PlaybackSplitStyle.below,
           PlaybackSplitPage.pgc: PlaybackSplitStyle.right,
           PlaybackSplitPage.live: PlaybackSplitStyle.automatic,
           PlaybackSplitPage.course: PlaybackSplitStyle.below,
         };
-        await repository.save(
-          AppSettings(
-            responsiveLayout: ResponsiveLayoutSettings(
-              playbackSplitStyles: styles,
-              playbackSideBySideWidth: 820,
+        for (final width in [300.0, 420.0]) {
+          await repository.save(
+            AppSettings(
+              responsiveLayout: ResponsiveLayoutSettings(
+                playbackSplitStyles: styles,
+                playbackSideBySideWidth: 820,
+                playbackSidebarWidth: width,
+              ),
             ),
-          ),
-        );
-        final saved = (await repository.load()).responsiveLayout;
-        expect(saved.playbackSplitStyles, styles);
-        expect(saved.playbackSideBySideWidth, 820);
+          );
+          final saved = (await repository.load()).responsiveLayout;
+          expect(saved.playbackSplitStyles, styles);
+          expect(saved.playbackSideBySideWidth, 820);
+          expect(saved.playbackSidebarWidth, width);
+        }
       },
     );
 
@@ -297,7 +378,7 @@ void main() {
           isA<Map<String, Object?>>().having(
             (map) => map['schemaVersion'],
             'schema version',
-            57,
+            expectedSettingsSnapshotVersion,
           ),
         );
         expect(database.schemaVersion, 4);
@@ -321,6 +402,14 @@ void main() {
       await container.read(settingsControllerProvider.future);
       final controller = container.read(settingsControllerProvider.notifier);
       await Future.wait([
+        controller.setCardCoverRatio(
+          CardCoverGroup.home,
+          CardCoverRatio.standard,
+        ),
+        controller.setCardCoverRatio(
+          CardCoverGroup.mine,
+          CardCoverRatio.standard,
+        ),
         controller.setNavigationBreakpoints(800, 1280),
         controller.setPlaybackSideBySideWidth(900),
         controller.setPlaybackSplitStyle(
@@ -344,6 +433,16 @@ void main() {
       expect(repository.value.responsiveLayout.sidebarExpandedWidth, 1280);
       expect(repository.value.responsiveLayout.playbackSideBySideWidth, 900);
       expect(repository.value.responsiveLayout.videoGridMinWidths?[2], 1000);
+      expect(
+        CardCoverGroup.values.map(
+          repository.value.responsiveLayout.cardCoverRatioFor,
+        ),
+        [
+          CardCoverRatio.standard,
+          CardCoverRatio.widescreen,
+          CardCoverRatio.standard,
+        ],
+      );
       expect(repository.value.responsiveLayout.articleWidthFraction, .64);
       const savedStyles = {
         PlaybackSplitPage.video: PlaybackSplitStyle.below,
@@ -393,12 +492,28 @@ void main() {
       );
       await controller.setVideoGridMinWidths(null);
       expect(repository.value.responsiveLayout.videoGridMinWidths, isNull);
+      expect(
+        CardCoverGroup.values.map(
+          repository.value.responsiveLayout.cardCoverRatioFor,
+        ),
+        [
+          CardCoverRatio.standard,
+          CardCoverRatio.widescreen,
+          CardCoverRatio.standard,
+        ],
+      );
       expect(repository.value.responsiveLayout.playbackSideBySideWidth, 900);
       expect(
         repository.value.responsiveLayout.playbackSplitStyles,
         savedStyles,
       );
       await controller.resetToDefaults();
+      expect(
+        CardCoverGroup.values.map(
+          repository.value.responsiveLayout.cardCoverRatioFor,
+        ),
+        everyElement(CardCoverRatio.widescreen),
+      );
       expect(
         splitStyles(repository.value.responsiveLayout),
         everyElement(PlaybackSplitStyle.right),

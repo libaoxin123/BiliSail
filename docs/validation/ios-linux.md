@@ -7,7 +7,7 @@
 | 目标 | 主机 | 最低范围 | 产物 |
 | --- | --- | --- | --- |
 | `ios-arm64` | `xcode-27` / Apple Silicon / Xcode 27.1 / CocoaPods | iOS 15，iPhoneOS arm64 | `BiliSail-<version>-ios-arm64-unsigned.ipa` |
-| `linux-x64` | `ubuntu-24.04` / GTK 3 / libsecret / libmpv | AppImage 基线 Ubuntu 24.04，Flatpak Freedesktop 25.08，原生 Wayland 优先，兼容 X11 | `BiliSail-<version>-linux-x64.AppImage` 与 `.flatpak` |
+| `linux-x64` | `ubuntu-24.04` / GTK 3 / libsecret / libmpv / dpkg-dev | AppImage 和 DEB 基线为 Ubuntu 24.04，Flatpak Freedesktop 25.08，原生 Wayland 优先，兼容 X11 | `BiliSail-<version>-linux-x64.AppImage`、`.flatpak`、`.deb` |
 
 两个平台均复用 [CI](../../.github/workflows/ci.yml) 的并行检查、原生 mux 回归及 [build-release.ps1](../../tool/build-release.ps1)。push／PR 默认构建全部五个平台，手动 CI 和 [Release preview](../../.github/workflows/release.yml) 通过 `enable_ios`、`enable_linux` 分别选择。构建在检查成功后启动，所选目标全部成功才创建 Release 草稿；继续使用 `github.token`，无需增加 GitHub secret。原有 Android、Windows 和 macOS 签名方式沿用现有配置。
 
@@ -18,6 +18,7 @@
 2026-11-08：1.2.8 的 Sideloadly 重签失败、真实 Avutil FAT 差异及新打包门槛见[侧载兼容性记录](ios-sideload-2026-11-08.md)。未签名 IPA 现在包含为后续重签准备的 ad-hoc 签名，仍需用户自己的 Apple 签名流程才能安装；下文保留首次接入与旧 BiliMux 布局问题的历史记录。
 
 - [工程](../../ios/Runner.xcodeproj/project.pbxproj) 与 Linux runner 均由固定 Flutter 3.47.6 模板生成。iOS bundle ID 为 `dev.bilisail.bilisail`，显示名 BiliSail；Swift 入口注册原生插件，使用 CocoaPods，与根配置的禁用 SwiftPM 保持一致。
+- iOS 首次构建播放库需联网，并先安装 `brew install meson ninja pkg-config`。构建来源、缓存与验证见 [iOS 多播放器共用音频会话](apple-edr-joc.md)。
 - `flutter build ios --release --no-codesign` 构建真实设备 arm64 应用，再将 `Runner.app` 按 `Payload/Runner.app` 布局压缩。脚本核对版本名、构建号、bundle ID、主程序和必需 framework 的 arm64 架构，以及压缩包内的实际布局。
 - [bili_mux](../../packages/bili_mux/README.md) 从已有固定 FFmpeg 源码构建独立的 iOS 动态 framework；通过 CocoaPods 嵌入，不借用播放器 FFmpeg。最低 iOS 15，暂不提供 simulator slice。媒体/CDN 可能提供 HTTP 地址，Info.plist 允许 ATS 非 HTTPS 请求，仍保留系统 TLS 证书校验。
 - 安全存储继续使用系统 Keychain；[entitlements](../../ios/Runner/Runner.entitlements) 声明空的 Keychain access groups，不添加团队或共享组标识。后续安装签名须结合实际 provisioning profile 重新生成应用及 framework 签名和最终 entitlement。
@@ -45,10 +46,11 @@ Windows/MSYS2 与 WSL Ubuntu 22.04 上的 [目录生成回归](../../packages/bi
 
 1. 保留可执行文件相邻的 `lib/` 和 `data/`，显式添加由播放器 `dlopen` 的 `libmpv.so.2`；linuxdeploy 收集动态依赖，GTK hook 收集其资源及加载器。不把宿主 GPU 驱动目录作为应用资产。
 2. linuxdeploy 固定 `1-alpha-20251107-1`，GTK 部署脚本固定提交 `7a3fbc31a9e5075073ff8790f26effbac5f84453`；两者下载后校验 SHA-256 才执行。`APPIMAGE_EXTRACT_AND_RUN=1` 使 CI 不依赖 FUSE 挂载。
-3. [校验脚本](../../tool/linux-package-validation.py) 核对应用版本、`libmpv.so.2` 和动态依赖，并保留 Ubuntu binary／source 包版本及版权文本。再从同一 AppDir 生成 AppImage 和 Flatpak，在临时 CI runner 安装导出的 Flatpak 后，使用实际 Runtime 另运行一遍动态依赖校验，缺库即失败，避免 SDK 的额外库掩盖问题。该检查不等于真实播放或启动通过。
-4. [Flatpak manifest](../../linux/packaging/dev.bilisail.bilisail.json) 使用 Freedesktop 25.08 Runtime／SDK，图形权限随桌面选择 Wayland 或 X11，另开放网络、IPC、PulseAudio、DRI 和 Secret Service。数据库、缓存与下载均在沙盒内持久保存，默认离线目录为应用支持目录下的 `offline/`。
+3. [校验脚本](../../tool/linux-package-validation.py) 核对应用版本、`libmpv.so.2` 和动态依赖，并保留 Ubuntu binary／source 包版本及版权文本。从同一 AppDir 生成 AppImage、DEB 和 Flatpak。临时 CI runner 安装导出的 Flatpak 后，使用实际 Runtime 另运行一遍动态依赖校验，缺库即失败，避免 SDK 的额外库掩盖问题。该检查不等于真实播放或启动通过。
+4. [Flatpak manifest](../../linux/packaging/dev.bilisail.bilisail.json) 使用 Freedesktop 25.08 Runtime／SDK，图形权限随桌面选择 Wayland 或 X11，另开放网络、IPC、PulseAudio、DRI 和 Secret Service。数据库、缓存与默认下载均在沙盒内持久保存，默认离线目录为应用支持目录下的 `offline/`。可通过系统选择器授权[自定义下载目录](#linux-自定义下载目录)。
+5. [DEB 打包脚本](../../tool/linux-deb.sh) 保留完整版本号 `x.y.z+N`，包名为 `bilisail`，架构为 `amd64`。应用及第三方说明位于 `/opt/bilisail`，桌面菜单和 `/usr/bin/bilisail` 通过同一份 AppRun 启动。用 `dpkg-shlibdeps` 分析程序、私有库和 WebKit 辅助进程的系统依赖，[包配置](../../linux/packaging/debian/control) 另声明 GLES、WebKit 沙盒工具和证书。生成后解包检查元数据、启动入口、图标和动态依赖。
 
-AppImage 的宿主要求由 Ubuntu 24.04 构建基线决定。[linuxdeploy 文档](https://docs.appimage.org/packaging-guide/from-source/linuxdeploy-user-guide.html)
+AppImage 和 DEB 的宿主要求由 Ubuntu 24.04 构建基线决定。[linuxdeploy 文档](https://docs.appimage.org/packaging-guide/from-source/linuxdeploy-user-guide.html)
 
 从本次构建变更起，[启动器](../../linux/packaging/AppRun)默认让 GTK 先连接 Wayland，再尝试 X11，也允许调用者显式选择后端。[Flatpak 清单](../../linux/packaging/dev.bilisail.bilisail.json)使用 `wayland` 和 `fallback-x11`，在提供 Wayland 的桌面仅暴露 Wayland 套接字。在 X11 桌面继续使用 X11。需要在 Wayland 桌面临时诊断 XWayland 时，AppImage 可用 `GDK_BACKEND=x11` 启动，Flatpak 可用 `flatpak run --nosocket=wayland --socket=x11 --env=GDK_BACKEND=x11 dev.bilisail.bilisail` 单次启动。[Flatpak 图形权限](https://docs.flatpak.org/en/latest/sandbox-permissions.html)
 
@@ -78,9 +80,41 @@ flatpak run dev.bilisail.bilisail
 chmod +x ./BiliSail-<version>-linux-x64.AppImage
 ./BiliSail-<version>-linux-x64.AppImage
 # 缺少 FUSE 时可用 --appimage-extract 后运行 squashfs-root/AppRun。
+
+# DEB 在下载目录执行，将 <version> 替换为文件名中的完整版本号。
+sudo apt install ./BiliSail-<version>-linux-x64.deb
+bilisail
 ```
 
-登录持久化要求桌面具有已解锁的 `org.freedesktop.secrets` 服务，例如 GNOME Keyring 或兼容的 KWallet。服务不可用或保存失败不能退回明文。Flatpak 与 AppImage 的数据目录可能不同，不自动迁移账号或下载文件。
+登录持久化要求桌面具有已解锁的 `org.freedesktop.secrets` 服务，例如 GNOME Keyring 或兼容的 KWallet。DEB 将两者列为可选其一的推荐依赖。服务不可用或保存失败不能退回明文。Flatpak 与 AppImage／DEB 的数据目录可能不同，不自动迁移账号或下载文件。
+
+### Linux 的 VAAPI 硬解（2026-12-14）
+
+[#237](https://github.com/CKopoer/BiliSail/issues/237) 报告 `1.3.3+2` 在 Intel Iris Xe 上播放 H.264 和 HEVC 都回落到软解。linuxdeploy 将 Ubuntu 24.04 的 libva 2.20 收入 AppDir，[AppRun](../../linux/packaging/AppRun) 又优先搜索应用私有库。旧库无法使用 Freedesktop 25.08 的 iHD 驱动导出的 `__vaDriverInit_1_22`，只改驱动搜索路径仍无法初始化。
+
+三个发行包都从同一份 AppDir 生成，原包的 `libva`、`libva-drm`、`libva-wayland`、`libva-x11` 逐字节相同。打包时按以下方式成套选择四个库，避免混用。
+
+- [Flatpak](../../linux/packaging/dev.bilisail.bilisail.json) 从 `/app` 副本移除这四个库和符号链接，使用 Freedesktop Runtime。
+- [DEB](../../tool/linux-deb.sh) 在运行 `dpkg-shlibdeps` 前移除私有副本，通过 [Depends](../../linux/packaging/debian/control) 安装系统的 `libva2`、`libva-drm2`、`libva-wayland2`、`libva-x11-2`。DEB 和 Flatpak 均更新 `packages.tsv` 并保留版权文本。[运行时校验](../../tool/linux-runtime-validation.sh) 会检查每份 `libmpv.so.2` 的四个库是否来自系统或 Runtime。
+- [AppImage](../../tool/linux-appimage.sh) 将四个库单独放在 `vaapi-fallback/`。[AppRun](../../linux/packaging/AppRun) 用 `ldd` 检查 libmpv，宿主缺少任一库或探测失败时才将整套备用库加入搜索路径。备用库可补齐启动依赖，但仍可能与较新的显卡驱动不兼容。此时应安装发行版配套的四个库再重启应用。
+
+使用 `1.3.3+2` 的二进制重打 AppImage 和 DEB，在 Debian 13 隔离环境中通过 AppRun 启动探针，分别加载两份 libmpv。宿主库齐全时，两种包都加载系统的 2.22。宿主缺少 `libva-wayland.so.2` 时，AppImage 的四个库均从备用目录加载。三种环境下分别用两份 libmpv 播放 H.264 和 HEVC 样片，12 次均正常解码到结尾。探针使用 `hwdec=auto` 和 `vo=null`，实测均为软件解码。
+
+在隔离目录安装原版 Flatpak，再用同一批二进制重新打包并覆盖安装。升级前后分别在 Freedesktop 25.08 Runtime 中加载两份 libmpv，进程映射显示四个库均从 `/app/usr/lib` 的 2.20 切换到 `/usr/lib/x86_64-linux-gnu` 的 2.22。Intel iHD 与 Mesa 26.2.7 radeonsi 驱动均可加载并导出 1.22 入口。验证环境没有 `/dev/dri`，仍需在 Intel 和 AMD 设备上不带临时预加载设置，用自动解码播放受支持的 H.264 和 HEVC，核对播放统计中的实际硬解和像素格式。
+
+### Linux 自定义下载目录
+
+「下载 → 下载设置」可用系统文件夹选择器更改后续任务的存储根目录。AppImage 和 DEB 还可以填写绝对路径。Flatpak 内手填的宿主路径可能指向临时文件系统，退出后文件会消失，因此只提供系统选择和恢复默认。[文件访问适配器](../../lib/core/platform/file_access_service.dart)通过现有 `file_selector_linux` 的 `GtkFileChooserNative` 请求[桌面授权](https://docs.flatpak.org/en/latest/portals.html)，无需在清单中开放用户主目录。
+
+2026-12-13 在 WSL Ubuntu 24.04、Xvfb、Flutter 3.50.2 的 Linux 引擎上，用独立测试程序加载真实 GTK 插件和项目下载文件组件。选择含中文和空格的目录、取消、写入归属标记、拒绝只读路径和符号链接均通过。文件访问和下载文件组件 23 项测试通过，Windows／macOS 专用通道用例跳过。
+
+另用独立应用 ID、Freedesktop 25.08 Runtime 和隔离的 Flatpak 安装目录验证。初测发现 `$XDG_RUNTIME_DIR/doc` 指向 `/run/flatpak/doc`，会触发原有符号链接保护。仅解析这一系统挂载点后，选择器返回的目录可以写入，在宿主机确认任务标记存在。重启测试进程与桌面授权服务后，沿用已保存路径再次创建任务成功。目录内部仍逐级拒绝符号链接。未构建整套发行包，未验证实际音视频下载和封装。
+
+### DEB 验证（2026-12-12）
+
+Ubuntu 24.04 x64（WSL）用本地 `1.3.0+7` 光标测试包解出的 AppDir 生成 DEB，检查包名、版本、架构、文件归属、桌面入口和动态依赖。apt 模拟安装通过，在临时根目录用 dpkg 安装、同版本覆盖及卸载通过。旧版程序在缺少或未解锁 Secret Service 时出现 `LibsecretError` 并退出。确认临时 GNOME Keyring 已解锁后，从安装目录的 `usr/bin/bilisail` 在 Xvfb 中打开主窗口。该样本只验证打包及启动路径，当前源码的完整 Linux 构建、跨版本升级、登录和播放仍待验证。
+
+[打包回归](../../tool/test_linux_deb.py) 用小型 ELF 样本检查实际生成的 DEB，覆盖私有库与宿主依赖区分、桌面入口、GTK 启动钩子以及缺少 WebKit 辅助进程时中止输出。
 
 ## Linux 网页登录
 

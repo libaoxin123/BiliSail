@@ -3,11 +3,13 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../domain/app_failure.dart';
+import '../../../domain/content_filter.dart';
 import '../../../domain/comment_target.dart';
 import '../../../domain/content_link.dart';
 import '../../../domain/request_cancellation.dart';
 import '../../../domain/user.dart';
 import '../../auth/application/auth_controller.dart';
+import '../../settings/application/settings_controller.dart';
 import '../domain/comments_repository.dart';
 import '../domain/comment_composer.dart';
 
@@ -64,7 +66,9 @@ final class CommentsState {
     this.message,
     this.openRoot,
     this.replyItems = const [],
+    this.replySort,
     this.replyPage = 0,
+    this.replyCursor,
     this.replyHasMore = false,
     this.replyLoading = false,
     this.replyLoadFailed = false,
@@ -79,8 +83,9 @@ final class CommentsState {
   final String? emotesMessage;
   final List<CommentEntry> items, replyItems;
   final CommentSort sort;
+  final CommentSort? replySort;
   final int page, replyPage;
-  final String? nextCursor;
+  final String? nextCursor, replyCursor;
   final int? totalCount;
   final bool hasMore, loading, signedIn, busy, replyHasMore, replyLoading;
   final bool loadFailed, replyLoadFailed;
@@ -88,6 +93,8 @@ final class CommentsState {
   final CommentEntry? openRoot, replyTarget;
   final Set<String> uncertain;
   final String? focusedCommentId;
+  // A message jump shows the addressed reply first, outside normal sorting.
+  CommentSort? get activeSort => openRoot == null ? sort : replySort;
   final UserId? viewerId, upperId;
   bool get isUpper => signedIn && viewerId != null && upperId == viewerId;
   bool canDelete(CommentEntry comment) =>
@@ -131,7 +138,9 @@ final class CommentsState {
     CommentEntry? openRoot,
     bool closeRoot = false,
     List<CommentEntry>? replyItems,
+    CommentSort? replySort,
     int? replyPage,
+    String? replyCursor,
     bool? replyHasMore,
     bool? replyLoading,
     bool? replyLoadFailed,
@@ -161,7 +170,9 @@ final class CommentsState {
     message: message,
     openRoot: closeRoot ? null : openRoot ?? this.openRoot,
     replyItems: replyItems ?? this.replyItems,
+    replySort: closeRoot ? null : replySort ?? this.replySort,
     replyPage: replyPage ?? this.replyPage,
+    replyCursor: replyPage == null ? this.replyCursor : replyCursor,
     replyHasMore: replyHasMore ?? this.replyHasMore,
     replyLoading: replyLoading ?? this.replyLoading,
     replyLoadFailed: replyLoadFailed ?? this.replyLoadFailed,
@@ -193,6 +204,16 @@ class CommentsController extends Notifier<CommentsState> {
   RequestCancellation _emotes = RequestCancellation();
   int _emoteGeneration = 0;
   int _generation = 0, _replyGeneration = 0;
+
+  final _mainPages = FilteredPageLimit<CommentEntry>((c, f) => c.blockedBy(f));
+  final _replyPages = FilteredPageLimit<CommentEntry>((c, f) => c.blockedBy(f));
+  bool get autoPagingPaused => state.openRoot == null
+      ? _mainPages.pausedFor(ref.read(savedCommentFilterProvider), state.items)
+      : _replyPages.pausedFor(
+          ref.read(savedCommentFilterProvider),
+          state.replyItems,
+        );
+
   @override
   CommentsState build() {
     final auth = ref.watch(authControllerProvider);
@@ -278,12 +299,6 @@ class CommentsController extends Notifier<CommentsState> {
     return changed == null ? entries : List.unmodifiable(changed);
   }
 
-  static bool _confirmsAction(CommentEntry comment, String key) =>
-      key == 'like:${comment.id}' ||
-      key == 'pin:${comment.id}' ||
-      key == 'delete:${comment.id}' ||
-      comment.replies.any((reply) => _confirmsAction(reply, key));
-
   static String? _error(Object e) => e is AppFailure
       ? e.kind == AppFailureKind.cancelled
             ? null
@@ -333,6 +348,11 @@ class CommentsController extends Notifier<CommentsState> {
       if (!_current(generation, scope, epoch)) return;
       final previousCount = reset ? 0 : state.items.length;
       final items = _merge(reset ? [] : state.items, p.items);
+      _mainPages.record(
+        ref.read(savedCommentFilterProvider),
+        items.skip(previousCount),
+        reset: page == 1,
+      );
       state = state.copy(
         items: items,
         page: page,
@@ -343,11 +363,6 @@ class CommentsController extends Notifier<CommentsState> {
         hasMore:
             p.hasMore && items.length > previousCount && items.length < 500,
         loading: false,
-        uncertain: Set.unmodifiable(
-          state.uncertain.where(
-            (v) => !p.items.any((c) => _confirmsAction(c, v)),
-          ),
-        ),
       );
     } catch (e) {
       if (_current(generation, scope, epoch)) {
@@ -379,6 +394,9 @@ class CommentsController extends Notifier<CommentsState> {
       clearTarget: true,
       clearFocus: true,
       replyItems: const [],
+      replyPage: 0,
+      replyHasMore: false,
+      replyLoadFailed: false,
     );
     try {
       final result = await (repository as CommentLocationRepository).locate(
@@ -390,6 +408,11 @@ class CommentsController extends Notifier<CommentsState> {
           replyGeneration != _replyGeneration) {
         return;
       }
+      _replyPages.record(
+        ref.read(savedCommentFilterProvider),
+        result.page.items,
+        reset: true,
+      );
       final selected = result.page.items.where(
         (entry) => entry.id == location.focusId,
       );
@@ -419,18 +442,38 @@ class CommentsController extends Notifier<CommentsState> {
     }
   }
 
-  Future<void> openReplies(CommentEntry root) async {
+  Future<void> openReplies(CommentEntry root) =>
+      _startReplies(root, CommentSort.earliest, clearTarget: true);
+
+  Future<void> toggleReplyTimeSort() => sortReplies(
+    state.replySort == CommentSort.earliest
+        ? CommentSort.latest
+        : CommentSort.earliest,
+  );
+
+  Future<void> sortReplies(CommentSort sort) async {
+    final root = state.openRoot;
+    if (root == null || sort == state.replySort) return;
+    await _startReplies(root, sort, clearTarget: false);
+  }
+
+  Future<void> _startReplies(
+    CommentEntry root,
+    CommentSort sort, {
+    required bool clearTarget,
+  }) async {
     if (state.busy) return;
     _replies.cancel();
     ++_replyGeneration;
     state = state.copy(
       openRoot: root,
-      replyItems: [],
+      replySort: sort,
+      replyItems: const [],
       replyPage: 0,
       replyHasMore: true,
       replyLoading: false,
       replyLoadFailed: false,
-      clearTarget: true,
+      clearTarget: clearTarget,
       clearFocus: true,
     );
     await loadReplies();
@@ -466,26 +509,34 @@ class CommentsController extends Notifier<CommentsState> {
     final page = state.replyPage + 1;
     state = state.copy(replyLoading: true, replyLoadFailed: false);
     try {
-      final p = await r.replies(oid, root.id, page, _replies);
+      final p = await r.replies(
+        oid,
+        root,
+        page,
+        _replies,
+        sort: state.replySort,
+        cursor: state.replyCursor,
+      );
       if (!_current(generation, scope, epoch) ||
           replyGeneration != _replyGeneration) {
         return;
       }
       final items = _merge(state.replyItems, p.items);
+      _replyPages.record(
+        ref.read(savedCommentFilterProvider),
+        items.skip(state.replyItems.length),
+        reset: page == 1,
+      );
       state = state.copy(
         replyItems: items,
         upperId: p.upperId,
         replyPage: page,
+        replyCursor: p.nextCursor,
         replyHasMore:
             p.hasMore &&
             items.length > state.replyItems.length &&
             items.length < 500,
         replyLoading: false,
-        uncertain: Set.unmodifiable(
-          state.uncertain.where(
-            (v) => !p.items.any((c) => _confirmsAction(c, v)),
-          ),
-        ),
       );
     } catch (e) {
       if (_current(generation, scope, epoch) &&
@@ -568,7 +619,9 @@ class CommentsController extends Notifier<CommentsState> {
         message: e is CommentWriteUncertain
             ? '结果暂时无法确认，请核对评论后再操作，未自动重试。'
             : _error(e),
-        uncertain: e is CommentWriteUncertain
+        uncertain:
+            e is CommentWriteUncertain &&
+                (key == 'send' || key.startsWith('report:'))
             ? Set.unmodifiable({...state.uncertain, key})
             : null,
       );
@@ -786,12 +839,17 @@ class CommentsController extends Notifier<CommentsState> {
       CommentEntry update(CommentEntry c) => c.id == rootId
           ? c.withReplies(_merge(c.replies, [entry]), count: c.replyCount + 1)
           : c;
+      // In forward order, unread pages still precede the new reply.
+      final waitForPage =
+          state.replySort == CommentSort.earliest && state.replyHasMore;
       state = state.copy(
         items: state.items.map(update).toList(),
         openRoot: state.openRoot == null ? null : update(state.openRoot!),
-        replyItems: state.openRoot?.id == rootId
-            ? _merge(state.replyItems, [entry])
-            : null,
+        replyItems: state.openRoot?.id != rootId || waitForPage
+            ? null
+            : state.replySort == CommentSort.latest
+            ? _merge([entry], state.replyItems)
+            : _merge(state.replyItems, [entry]),
         clearTarget: true,
         message: notice,
       );

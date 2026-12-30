@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:bili_api/bili_api.dart';
 import 'package:bilisail/core/network/api_requests.dart';
 import 'package:bilisail/core/storage/app_database.dart';
+import 'package:bilisail/domain/audio_quality.dart';
 import 'package:bilisail/domain/request_cancellation.dart';
 import 'package:bilisail/domain/video.dart';
 import 'package:bilisail/features/downloads/data/api_download_source_repository.dart';
@@ -54,13 +55,24 @@ void main() {
           cancellation: RequestCancellation(),
         );
         final item = DownloadItem.fromVideo(detail).first;
-        final qualities = await sources.qualities(
+        final options = await sources.options(
           item,
           cancellation: RequestCancellation(),
         );
-        expect(qualities, isNotEmpty);
-        final quality = qualities.reduce((a, b) => a < b ? a : b);
-        await downloads.enqueue([item], DownloadSelection(quality: quality));
+        expect(options.video, isNotEmpty);
+        final option = options.video.reduce(
+          (a, b) => a.quality <= b.quality ? a : b,
+        );
+        final audioQuality = AudioQualityPreference.aac192.fallbackOrder
+            .firstWhere(options.audio.contains);
+        await downloads.enqueue(
+          [item],
+          DownloadSelection(
+            quality: option.quality,
+            codec: option.codec,
+            audioQuality: audioQuality,
+          ),
+        );
         final deadline = DateTime.now().add(const Duration(minutes: 3));
         while (!downloads.current.tasks.any(
           (task) =>
@@ -80,7 +92,7 @@ void main() {
         expect(verified.tracks.every((track) => track.complete), isTrue);
         // Only non-sensitive aggregate facts are emitted from this probe.
         debugPrint(
-          'DOWNLOAD_GUEST quality=$quality bytes=${verified.downloadedBytes} '
+          'DOWNLOAD_GUEST quality=${option.quality} bytes=${verified.downloadedBytes} '
           'warnings=${verified.warnings.length}',
         );
         expect(tester.takeException(), isNull);

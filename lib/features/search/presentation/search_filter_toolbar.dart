@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart' hide SearchController;
 
 import '../../../core/presentation/workspace_activity.dart';
+import '../../../core/presentation/television_scope.dart';
+import '../../../shared/ui/app_transitions.dart';
 import '../../../shared/ui/app_dialog.dart';
 import '../../../shared/ui/smooth_scroll_behavior.dart';
 import '../application/search_controller.dart';
@@ -116,7 +118,8 @@ final class SearchFilterToolbar extends ConsumerWidget {
     final controller = ref.read(searchControllerProvider.notifier);
     return LayoutBuilder(
       builder: (context, constraints) {
-        final wide = constraints.maxWidth >= 760;
+        final tv = TelevisionScope.active(context);
+        final wide = constraints.maxWidth >= 760 || tv;
         final inset = constraints.maxWidth < 600 ? 12.0 : 28.0;
         return Padding(
           padding: EdgeInsets.fromLTRB(inset, 4, inset, 4),
@@ -183,17 +186,21 @@ final class SearchFilterToolbar extends ConsumerWidget {
                   ),
                 ],
               ),
-              if (filters.isNotEmpty)
-                Wrap(
-                  spacing: 6,
-                  children: [
-                    for (final field in filters)
-                      _ActiveFilterChip(
-                        label: _filterLabel(context, field),
-                        onRemove: () => controller.removeFilter(field),
+              AppReveal(
+                key: ValueKey((result.query, result.category)),
+                child: filters.isEmpty || tv
+                    ? null
+                    : Wrap(
+                        spacing: 6,
+                        children: [
+                          for (final field in filters)
+                            _ActiveFilterChip(
+                              label: _filterLabel(context, field),
+                              onRemove: () => controller.removeFilter(field),
+                            ),
+                        ],
                       ),
-                  ],
-                ),
+              ),
               const Divider(),
             ],
           ),
@@ -262,6 +269,7 @@ final class _SheetHeader extends StatelessWidget {
           child: Text(title, style: Theme.of(context).textTheme.titleMedium),
         ),
         IconButton(
+          autofocus: TelevisionScope.active(context),
           tooltip: closeTooltip,
           onPressed: () {
             if (ModalRoute.of(context)?.isCurrent == true) {
@@ -585,6 +593,7 @@ final class _FilterOption extends StatelessWidget {
               ? colors.onPrimaryContainer
               : colors.onSurface,
           backgroundColor: selected ? colors.primaryContainer : null,
+          animationDuration: AppTransitionScope.durationOf(context),
           minimumSize: const Size(0, 32),
           padding: const EdgeInsets.symmetric(horizontal: 10),
           textStyle: theme.textTheme.labelLarge?.copyWith(

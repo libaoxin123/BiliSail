@@ -2,6 +2,66 @@
 
 日期：2026-10-30。
 
+## Windows 系统媒体控制开关（2026-12-28）
+
+[问题 #279](https://github.com/CKopoer/BiliSail/issues/279) 涉及多个播放器共用键盘或耳机媒体键的场景。Windows 可在「设置 → 播放与进度 → 开始播放」关闭「系统媒体控制（SMTC）」。新安装、旧版缺失字段、非法值和恢复默认均为开启。有效选择保存在 `preferences.v1` 的 `windowsMediaControls` 字段，快照版本升至 94，数据库表结构不变。
+
+[应用入口](../../lib/app/bili_app.dart)在 Windows 等待设置读取完成，保存成功后才应用更改。关闭时，[系统媒体控制器](../../lib/features/playback/application/playback_system_media_controller.dart)撤销已发布的目标，停止同步各标签的媒体信息。重新开启时按当前选中会话和播放状态发布，已暂停的视频仍暂停，旧命令无法作用于重新启用的会话。切换不重开播放器，也不修改应用内快捷键、后台播放或并发策略。
+
+[Windows 通道](../../lib/core/platform/windows_media_controls.dart)保留尚未完成的清理请求，快速重新开启时先清理再更新。[原生实现](../../windows/runner/system_media_controls.cpp)仅在首次更新时取得 SMTC 实例，清理时丢弃待处理命令、禁用控件并移除元数据。Windows 决定之后将媒体键交给哪个应用。
+
+其他平台维持现有行为。macOS 的「正在播放」及远程命令、Linux 的 MPRIS 都存在多播放器并用场景。如后续开放，需要分别验证命令解绑及 D-Bus 名称的注册和释放。Android 的媒体通知、前台服务和画中画共用媒体会话，iOS 已在前台隐藏播放信息并在后台提供系统控制。
+
+[设置回归](../../test/features/settings/windows_media_controls_test.dart)覆盖平台可见性、保存失败、重载及恢复默认。[会话回归](../../test/features/playback/playback_system_media_controller_test.dart)和[通道回归](../../test/core/platform/system_media_controls_test.dart)覆盖换源、迟到命令和快速开关。[Windows x64 Debug 集成测试](../../integration_test/windows_system_media_test.dart)使用本地 DASH 音视频，通过系统 API 确认关闭状态起播无测试条目、启用后可读、暂停后关闭移除条目、重新启用仍暂停，随后可以在同一引擎代次内定位、播放和停止。未验证实体键盘、蓝牙耳机、多播放器之间的按键分配或 Windows ARM64。
+
+本轮 `tool/check.ps1 -SkipPub` 通过。根应用和四个包共 9,223 项通过、34 项跳过，包含配置 Windows x64 封装库及 ffprobe 9.0.2 后的原生封装用例。另在独立 Windows 设置页使用内存偏好检查了宽屏浅色的默认开启状态和窄屏深色的关闭状态，热重载通过。未使用真实账号。
+
+## 移动端通话与跨应用同时播放（2026-12-19）
+
+[问题 #250](https://github.com/CKopoer/BiliSail/issues/250) 中，来电暂停后手动点画中画播放键，系统仍可能拒绝音频焦点。旧流程在调用播放器之前就放弃了播放意图，直播暂停期间断流还会失去媒体控制目标。
+
+“设置 → 播放 → 允许与其他应用同时播放”默认关闭。偏好保存到 `preferences.v1` 的 `allowAudioMixing` 字段，快照版本为 82。旧设置和非法值按关闭处理，后台播放与标签并发策略各自独立。
+
+| 操作 | 视频 | 直播 |
+| --- | --- | --- |
+| 收到临时中断 | 暂停并保留进度 | 暂停并保留房间及媒体控制目标 |
+| 在页面、浮窗或系统媒体控件主动继续 | 获准就恢复声音，音频仍被占用则从原进度静音播放。听视频保持暂停并提示 | 短暂停沿用原流。暂停达到 30 秒或已断流时先查房间状态，仍在播就按原画质和线路偏好重新取流，清空旧弹幕。确认下播后撤销系统目标 |
+| 未操作，收到可恢复提示 | 只有仍被中断并拥有播放权的原会话才能续播 | 同样检查会话身份和房间状态，旧小窗命令不能操作新流 |
+| 已临时静音，通话结束 | 保持静音，点“恢复声音”重新申请。系统画中画只显示静音状态，可返回页面恢复 | 同左，恢复声音无需重开直播 |
+| 永久失焦或耳机断开 | 暂停出声会话，等待用户操作 | 同左 |
+
+[焦点协调](../../lib/core/platform/playback_audio_focus.dart)按出声会话共享一次系统申请。静音、预览和预载不会单独抢焦点。自动开播、自动恢复和换源不能凭一次旧的手动指令绕过拒绝。系统调用异常、超时和过期结果也不能启动静音观看。用户暂停、定时器到期、切走播放权、换源、切换账号或关闭会话后，旧恢复事件失效。
+
+- Android 开启混播后放弃常规媒体焦点。[引擎级监听](../../android/app/src/main/kotlin/dev/bilisail/bilisail/PlaybackAudioPlugin.kt)在有声音源时接收耳机断开广播，用音频模式识别响铃、系统及 VoIP 通话。API 31 起使用模式变化回调，旧版每秒查询一次，无需读取电话权限。其他应用和厂商策略仍可能限制同时出声，未切换通信模式的第三方通话也可能无法识别。
+- iOS 继续使用 `playback`、`moviePlayback` 和系统激活流程，仅在开启时设置 `mixWithOthers`。[mpv 共享会话补丁](../../ios/native/mpv/shared-session.patch)使 AudioUnit 与 JOC 沿用该选项。中断结束时遵守系统的恢复提示。
+- [播放器输出](../../packages/bili_player/lib/src/media_kit_backend.dart)在移动端静音时使用 mpv 的计时空输出，保留分轨校验与解码时钟。临时静音与标签静音、记忆音量、系统音量分开管理。
+
+### 回归范围
+
+[会话与系统控件](../../test/features/playback/mobile_audio_playback_test.dart)覆盖 HLS、FLV、DASH、延迟拒绝、恢复资格、下播和房间查询取消。[移动平台适配](../../test/core/platform/playback_audio_focus_test.dart)覆盖 Android 混播期间通话、耳机事件和 iOS 会话选项。[原生分轨测试](../../packages/bili_player/test/native_edl_playback_test.dart)使用仓库媒体夹具，检查同一个 mpv 实例在空输出、PCM 文件输出和空输出之间切换时两条轨道仍被选中且进度持续推进。
+
+真机回归需在 Android 17 和 iOS 分别核对系统电话、第三方语音、外部音乐、耳机和蓝牙路由。每项在混播关闭和开启时分别测试，检查页面、系统媒体控件及支持的画中画入口，覆盖通话期间重试、主动暂停、挂断、长暂停断流和定时结束。保留脱敏后的控制目标、焦点结果、画面和声路变化。
+
+## iOS 灵动岛的前后台切换（2026-11-28）
+
+前台播放也出现媒体灵动岛，原因是 `audio_service` 0.18.19 的 Apple 实现会在播放进度、曲目信息和异步封面更新时写入系统“正在播放”，原有写入路径没有判断应用是否在后台。
+
+iOS 现在在前台缓存最新曲目和进度，进入后台时立即发布，返回前台时清空系统条目。控制中心也使用这份信息，从应用内下拉控制中心属于短暂失焦，仍沿用前台状态。停止后缓存随会话清理，迟到的封面无法单独恢复展示。补丁仅应用到 iOS 的 CocoaPods 构建副本，沿用现有播放器、音频焦点和媒体键处理。[iOS 原生补丁](../../ios/patches/audio_service/now-playing.patch) · [Apple 的清除接口](https://developer.apple.com/documentation/mediaplayer/mpnowplayinginfocenter/nowplayinginfo)
+
+本轮在 Windows 验证固定依赖的补丁应用及重复安装准备流程。iOS 回归用例覆盖前台、短暂失焦、后台、暂停后返回与停止后的迟到元数据。Xcode 构建、iOS 用例执行和实际灵动岛、锁屏显示留待设备验证。[Pod 准备回归](../../tool/test_ios_audio_service.py) · [iOS 生命周期用例](../../ios/RunnerTests/RunnerTests.swift)
+
+## 移动端音频中断（2026-11-26）
+
+其他应用取得音频焦点后，原生输出可能已经停止，而听视频按钮和媒体卡片仍按会话的播放意图显示暂停。此时第一次点击只会发送暂停，第二次才会重新播放。
+
+Android 和 iOS 现在共用进程内的音频焦点管理。播放会话在起播、手动继续时申请焦点。中断开始时，持有焦点的会话暂停原播放器，听视频按钮和系统媒体卡片随之切到可播放状态。用户点一次即可重新申请焦点并从原位置继续。系统拒绝申请时，会话保持暂停，可以再次尝试。
+
+短暂中断结束且系统允许恢复时，仅恢复仍在等待的原会话。用户暂停、定时暂停、播放权限转移、换源、账号变化或关闭页面会使原恢复请求失效。Android 永久失焦、耳机拔出以及 iOS 未给出恢复提示时保持暂停。系统要求暂时降低音量时，通过临时增益衰减约 6 dB，保留用户选择的音量。多个并发播放标签共享同一系统焦点。
+
+实现独立参考 PiliPlus 提交 `217fb54f51f6764176319bbdedab2a7522d75401` 的中断分类、耳机拔出和用户恢复语义。哔帆沿用已锁定的 pub.dev `audio_session 0.2.4`，接入现有播放会话。[PiliPlus 音频中断处理](https://github.com/bggRGjQaUbCoE/PiliPlus/blob/217fb54f51f6764176319bbdedab2a7522d75401/lib/services/audio_session.dart) · [平台适配](../../lib/core/platform/playback_audio_focus.dart) · [会话及媒体卡片回归](../../test/features/playback/playback_system_media_controller_test.dart)
+
+Android 16（API 36）模拟器运行 arm64 开发 Release 夹具。使用实际听视频控件、media_kit、本地合成音轨和 Android 媒体服务，另一个前台应用申请持久音频焦点并播放 PCM。系统媒体会话变为 `PAUSED`，回到播放应用后点击一次播放三角，原源代次的音频位置继续推进。测试后覆盖恢复普通入口开发 Release。iOS 中断开始、允许／不允许恢复的事件映射有自动回归，iPhone 真机、实体 Android 手机、蓝牙耳机及长时间锁屏仍待设备验收。[平台事件映射测试](../../test/core/platform/playback_audio_focus_test.dart)
+
 ## 行为与边界
 
 - Android 使用媒体通知／锁屏媒体会话；iOS、macOS 使用系统“正在播放”；Windows 使用 SMTC；Linux 使用桌面环境提供的 MPRIS 控制入口。系统决定实际显示的按钮和位置，不保证各系统都有单独的关闭按钮。

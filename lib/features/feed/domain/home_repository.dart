@@ -1,3 +1,4 @@
+import '../../../domain/content_filter.dart';
 import '../../../domain/dynamic_post.dart';
 import '../../../domain/app_failure.dart';
 import '../../../domain/favorite_content_filter.dart';
@@ -14,11 +15,16 @@ final class HomeEntry {
     required this.title,
     required this.kind,
     this.coverUrl,
+    this.cover43Url,
     this.subtitle = '',
+    this.progress = '',
+    this.badges = const [],
     this.description = '',
     this.bvid,
     this.aid,
     this.previewCid,
+    this.isPgc = false,
+    this.partCount,
     this.access = const VideoAccess(),
     this.url,
     this.authorName = '',
@@ -26,6 +32,7 @@ final class HomeEntry {
     this.authorMid,
     this.duration,
     this.publishedAt,
+    this.timelineDay,
     this.publishText = '',
     this.playCountText = '',
     this.danmakuCountText = '',
@@ -38,15 +45,25 @@ final class HomeEntry {
     this.children = const [],
   });
   final DynamicPost? dynamicPost;
+
+  bool blockedDynamicBy(ContentFilter filter) =>
+      dynamicPost?.blockedBy(filter) ??
+      (filter.matches(title) || filter.matches(description));
+
   final String id;
   final String title;
   final HomeEntryKind kind;
   final Uri? coverUrl;
+  final Uri? cover43Url;
   final String subtitle;
+  final String progress;
+  final List<String> badges;
   final String description;
   final String? bvid;
   final String? aid;
   final String? previewCid;
+  final bool isPgc;
+  final int? partCount;
   final VideoAccess access;
   final Uri? url;
   final String authorName;
@@ -54,6 +71,7 @@ final class HomeEntry {
   final String? authorMid;
   final Duration? duration;
   final DateTime? publishedAt;
+  final String? timelineDay;
   final String publishText;
   final String playCountText;
   final String danmakuCountText;
@@ -66,18 +84,23 @@ final class HomeEntry {
   final List<HomeEntry> children;
 }
 
+typedef PgcTimelineDay = ({String date, bool isToday, int? dayOfWeek});
+
 final class HomePage {
   const HomePage(
     this.items, {
     required this.hasMore,
     this.nextCursor,
     this.favoriteFolderId,
+    this.timelineDays = const [],
   });
   final List<HomeEntry> items;
   final bool hasMore;
   final String? nextCursor;
   // Keep the server folder identity separate from local snapshot cursors.
   final String? favoriteFolderId;
+  // Preserve dates with no releases so the calendar still opens on today.
+  final List<PgcTimelineDay> timelineDays;
 }
 
 typedef HomeQuery = ({
@@ -164,6 +187,16 @@ abstract interface class HomeFavoriteRepository {
 abstract interface class HomeWatchLaterRepository {
   Future<void> removeWatchLater(
     HomeEntry entry, {
+    required String scope,
+    required RequestCancellation cancellation,
+  });
+}
+
+enum WatchLaterClear { all, watched }
+
+abstract interface class HomeWatchLaterCleanupRepository {
+  Future<void> clearWatchLater(
+    WatchLaterClear mode, {
     required String scope,
     required RequestCancellation cancellation,
   });

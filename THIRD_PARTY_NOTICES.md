@@ -1,8 +1,24 @@
 # 第三方来源与分发检查
 
+BiliSail 自有源码采用 [GNU General Public License v3.0](LICENSE)（`GPL-3.0-only`）。本文件记录第三方组件与素材各自适用的许可及权利范围。
+
+Android 播放库取自 [BiliSail Android libmpv v1.0.0](https://github.com/CKopoer/bilisail-mpv-android/releases/tag/v1.0.0)。ARM64、ARMv7 和开发用 x86_64 的 JAR 分别包含应用音频补丁后的 libmpv.so 和同一架构的原版 libmediakitandroidhelper.so。上游使用 [Predidit 默认配方](https://github.com/Predidit/libmpv-android-video-build/tree/0443048272a511d7a990a2a3d5ca6bbaf55a869a)，JNI helper 来自其 [v1.3.1 附件](https://github.com/Predidit/libmpv-android-video-build/releases/tag/v1.3.1)。[源码、补丁和依赖许可](https://github.com/CKopoer/bilisail-mpv-android/releases/download/v1.0.0/source.tar.gz)与[重建说明](https://github.com/CKopoer/bilisail-mpv-android/tree/v1.0.0)随版本提供。
+
+Android 的杜比音轨使用 Google AndroidX Media3 ExoPlayer 1.9.2（Apache License 2.0）调用系统媒体组件。播放所需的杜比解码器由设备提供。[AndroidX Media3 源码和许可](https://github.com/androidx/media/tree/1.9.2)
+
+iOS 在同一 MIT 许可的 media_kit_video 构建副本中应用[画中画补丁](tool/media-kit-patches/ios.patch)。[项目自有桥接](ios/native/PictureInPicture.swift)将 libmpv 已完成的像素缓冲交给系统 AVKit，后台期间使用软件渲染上下文。没有新增播放器依赖。
+
+Android 在 [media_kit_video 的构建副本](https://github.com/CKopoer/media-kit/tree/f982c315a7720bf59448dd3f51d9cba1aa300da0/media_kit_video)（MIT）应用[首帧与取帧补丁](tool/media-kit-patches/android.patch)。解码直出和 Media3 共用项目自有的 [Surface 截图实现](android/patches/media_kit/VideoFrameCapture.java)，调用系统 PixelCopy，无新增第三方库。
+
+仅 Android 开发包的独立视频层性能探针额外应用[纹理时间戳追踪补丁](tool/media-kit-patches/android-surface-probe.patch)，通过系统 Trace 记录新纹理的消费时刻。普通构建不应用这份补丁。
+
+## Anime4K 实时超分辨率
+
+[Anime4K](https://github.com/bloc97/Anime4K) 由 bloc97 开发。播放器内置的[九个 GLSL 文件](packages/bili_player/assets/anime4k)取自 [PiliPlus 217fb54f 的 Anime4K 资源](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/217fb54f51f6764176319bbdedab2a7522d75401/assets/shaders)，仅规范行尾和空白。保留各文件的 MIT 版权声明、两个 AutoDownscalePre 文件的公有领域声明及[随包许可](packages/bili_player/assets/anime4k/LICENSE)。播放控制与尺寸适配由本项目独立实现。资源随 Flutter 资产分发，无额外推理库。
+
 ## 2026-11-23 播放组件
 
-当前使用 MIT 许可的 Predidit/media-kit，并移植原维护分支中的设备生命周期修复。各平台由同一提交的 Native Assets 清单选择 libmpv。下文的旧 SDK 构建选项和许可描述对应各自日期的历史二进制。[迁移记录](docs/validation/predidit-playback-2026-11-23.md) · [Windows 归档与构建来源](windows/native/PREDIDIT_SOURCE.md)
+当前使用 MIT 许可的 Predidit/media-kit 基线，CKopoer 分支更新 Windows 两个目标的 Native Assets 归档，应用在构建副本中应用设备生命周期修复。Windows 分发目录随附对应版本的构建配置、源码标识和子依赖声明。下文的旧 SDK 构建选项和许可描述对应各自日期的历史二进制。[固定资产清单](https://github.com/CKopoer/media-kit/blob/3493e859fe70dff908ba2fb4070162962f449ef2/media_kit/hook/native_bundles.json) · [Windows 归档与构建来源](windows/native/PREDIDIT_SOURCE.md)
 
 ## 2026-11-20 专栏正文解析
 
@@ -34,7 +50,7 @@ Windows ARM64 的 libmpv 改用 [Carapacik/libmpv-win32-video-cmake 20261031](ht
 
 
 
-记录日期：2026-10-05。本文件用于本地 0.1.0 预览的来源追踪，不表示已经完成对外发行所需的全部原生许可证归档。项目尚未确定自己的开源许可证。
+记录日期：2026-10-05。本文件用于本地 0.1.0 预览的来源追踪，不表示已经完成对外发行所需的全部原生许可证归档。
 
 ## 2026-11-01 Windows ANGLE 硬解回退修复
 
@@ -67,6 +83,8 @@ Windows 保留以下 PiliPlus 核心／视频／库插件和 ANGLE 来源，完�
 
 ## 2026-10-26 iOS 与 Linux 预览包
 
+Linux 的现行 libmpv 随应用从固定源码构建，包含 Wayland HDR 上下文、逐帧 RPU 检查和实际 HDMI 端口探测。构建脚本、补丁、输入版本及版权文本随包置于 `data/licenses/mpv/linux/`。[当前 Linux 来源](linux/native/mpv/SOURCE.md)
+
 iOS 原生播放器沿用锁定 media-kit 依赖，独立 bili_mux 继续从固定 FFmpeg 源码构建，原始归档与构建材料随 `.mux-source.zip` 提供。Linux 从 Ubuntu 24.04 软件源安装 libmpv，使用 linuxdeploy 收集运行依赖；这些二进制不沿用 Windows LGPL 资产的配置声明，各自许可以包内 `usr/share/doc/bilisail/dependencies/*.copyright` 为准，`packages.tsv` 记录实际 binary/source 名称与版本。正式分发仍需归档实际子依赖的对应源码和许可材料。
 
 打包工具 [linuxdeploy 1-alpha-20251107-1](https://github.com/linuxdeploy/linuxdeploy/releases/tag/1-alpha-20251107-1) 及 [GTK 部署 hook](https://github.com/linuxdeploy/linuxdeploy-plugin-gtk/tree/7a3fbc31a9e5075073ff8790f26effbac5f84453) 固定版本／提交和 SHA-256。GTK hook 的运行时脚本随包保留其来源许可，工具许可不替代所打包库的许可。Linux 禁用 WebView 的适配为本项目独立编写，没有复制上游或 PiliPlus 应用源码。平台与验收边界见[iOS／Linux 记录](docs/validation/ios-linux.md)。
@@ -80,7 +98,7 @@ iOS 原生播放器沿用锁定 media-kit 依赖，独立 bili_mux 继续从固�
 
 2026-10-07 应用启动图标已改为按“BiliSail / 哔帆”设计的小电视与船帆角标，由内置 `image_gen` 辅助生成，替代原 UWP 启动图标。当前默认采用第二轮 C 版，保留三个候选方案和第一版帆船方案。2026-10-30 按用户要求另加入可选粉红小电视，矢量取自 Simple Icons 固定提交 `90646e4bf7f3b89df6c37e65baf3e7bc759a517c` 的 `icons/bilibili.svg`，按源项目 CC0 使用，保留[许可原文](assets/branding/bilibili_LICENSE.md)并在“关于 → 许可证”展示；仅改变填色、边距和输出尺寸，不打包蓝色版本。具体来源、摘要和采用边界见[品牌资源说明](assets/branding/README.md)。CC0 不授予商标权，Bilibili 标识权利仍归其权利人；本应用仍为独立第三方客户端，不构成官方授权、合作或背书。业务图标的既有来源登记不变。
 
-空降助手可选访问 [BilibiliSponsorBlock API](https://github.com/hanydd/BilibiliSponsorBlock/wiki/API) 的 `bsbsb.top` 服务，默认关闭。客户端按公开协议独立实现，无第三方源码或资源复制；只读查询不携带 Bilibili 凭据。服务范围、字段与未在线验证项见 [验证记录](docs/validation/ui-controls.md)。
+空降助手默认向 `https://bsb.prts.cc` 发起无 Bilibili 凭据的只读查询。客户端按公开协议独立实现。详见 [BilibiliSponsorBlock API](https://github.com/hanydd/BilibiliSponsorBlock/wiki/API) 和 [验证记录](docs/validation/ui-controls.md)。
 
 ## 直接组件
 
@@ -124,3 +142,9 @@ PiliPlus 应用为 GPLv3，本次仅参考其配置与职责，未复制应用�
 上述 MD5 记录 SDK 默认下载内容的一致性。2026-10-13 Windows x64 的实际 bundle 改用固定 LGPL 构建 `mpv-dev-lgpl-x86_64-20261012-git-88eb9f2e73.7z`，修复旧版 ANGLE 硬解扩展检查并避免回读；ANGLE 默认资产保持。归档 SHA-256 为 `d1a3f57dfb3c7f07e5456e32e9ecc9e406f6457f2560ff5801c9b37a8036f507`，DLL SHA-256 为 `222da57d12a47680df84a8d0ad06f713fbbce4da923784ddeebe9d666135e943`，构建时分别校验。来源、实际 `gpl=false` 配置、对应 mpv 源码/构建记录及 LGPL-2.1-or-later 许可见 [Windows 原生资产](windows/native/mpv/SOURCE.md)，许可和来源说明随 bundle 保留于 `data/licenses/mpv`。公开发行仍需完整归档其子依赖的源码与许可材料。
 
 media_kit 的 Dart 包许可不能替代 mpv、FFmpeg、ANGLE 和其子依赖的分发条件。当前仅生成用户本机可运行预览，尚未对外发布、签名或宣称许可审核完成。Android/macOS 原生来源及预期校验在 [媒体包验证](docs/validation/media-packages.md)；未构建下载的资产不能记为已校验。
+
+## Apple HDR 视频与 JOC 验证依赖
+
+iOS 在 [Darwin 构建配方 2c868b30](https://github.com/CKopoer/libmpv-darwin-build/tree/2c868b307e361711f705843dd27e842a275a4f11/bilisail) 的基础上重建 [mpv 41f6a645](https://github.com/mpv-player/mpv/tree/41f6a645068483470267271e1d09966ca3b9f413)。[共享会话补丁](ios/native/mpv/shared-session.patch)使 AudioUnit 与 JOC 均沿用应用配置的混音选项。[硬件帧截图补丁](ios/native/mpv/screenshot-hardware-frame.patch)来自 [mpv 上游提交 c66204b6](https://github.com/mpv-player/mpv/commit/c66204b69ba201cf6611daae7e515442eed4b9cd)。两份补丁均按 LGPL-2.1-or-later 分发。[构建脚本](tool/prepare_ios_mpv.py)固定源码提交和 SHA-256，静态依赖沿用配方中的清单。分发时保留对应版本的脚本、补丁、上游源码和许可。
+
+macOS、iOS 应用嵌入固定的 Mpv 动态框架，包含 FFmpeg、libplacebo 和 MoltenVK。发布归档附组件来源、固定摘要和重建配方。许可文本以 `MediaLicenses.txt` 随应用资源分发。[Apple 原生依赖](https://github.com/CKopoer/libmpv-darwin-build/releases/tag/apple-videotoolbox-dovi-2026-12-03) · [组件许可](apple/MediaLicenses.txt)

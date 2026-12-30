@@ -7,6 +7,7 @@ import 'package:pointycastle/asn1.dart';
 import 'package:pointycastle/export.dart' hide Digest;
 
 import '../api_client.dart';
+import '../app_profile.dart';
 import '../models.dart';
 import '../models/app_recommendation_models.dart';
 import 'app_passport_client.dart';
@@ -49,14 +50,16 @@ final class ApiAppLoginSmsSent extends ApiAppLoginResult {
 /// App Passport protocol, independently implemented from documented endpoints.
 /// The protocol comparison and GPL reference scope are recorded in docs.
 final class PasswordSmsLoginClient {
-  PasswordSmsLoginClient(this.api, {DateTime Function()? clock})
-    : _clock = clock ?? DateTime.now;
+  PasswordSmsLoginClient(
+    this.api, {
+    this.profile = ApiAppProfile.phone,
+    DateTime Function()? clock,
+  }) : _clock = clock ?? DateTime.now;
   final BiliApiClient api;
+  final ApiAppProfile profile;
   final DateTime Function() _clock;
   final _random = Random.secure();
   late final String _deviceId = _newDeviceId();
-  static const _statistics =
-      '{"appId":5,"platform":3,"version":"2.0.1","abtest":""}';
 
   String _newDeviceId() {
     final time = _clock();
@@ -78,17 +81,21 @@ final class PasswordSmsLoginClient {
     return '${Digest(bytes)}${(bytes.fold<int>(0, (a, b) => a + b) & 255).toRadixString(16).padLeft(2, '0')}';
   }
 
-  Map<String, String> _base(String buvid) => {
-    'build': '2001100',
+  Map<String, String> _passportFields(String buvid) => {
+    'build': profile.build,
     'buvid': buvid,
-    'c_locale': 'zh_CN',
-    'channel': 'master',
     'disable_rcmd': '0',
     'local_id': buvid,
-    'mobi_app': 'android_hd',
+    'mobi_app': profile.mobiApp,
     'platform': 'android',
+  };
+
+  Map<String, String> _loginFields(String buvid) => {
+    ..._passportFields(buvid),
+    'c_locale': 'zh_CN',
+    'channel': 'master',
     's_locale': 'zh_CN',
-    'statistics': _statistics,
+    'statistics': profile.statistics,
   };
 
   Future<Map<String, String>> _device(
@@ -96,10 +103,14 @@ final class PasswordSmsLoginClient {
     ApiRequestContext? context,
   ) async {
     final info = await api.appDeviceInfo(context: context);
+    final model = profile.deviceName(info);
     return {
-      'bili_local_id': _deviceId, 'device': 'phone', 'device_id': _deviceId,
-      'device_name': info.model,
-      'device_platform': 'Android${info.osVersion}${info.model}',
+      // Both phone and HD Passport login forms use this value.
+      'bili_local_id': _deviceId,
+      'device': 'phone',
+      'device_id': _deviceId,
+      'device_name': model,
+      'device_platform': 'Android${info.osVersion}$model',
       // These two Passport values are protocol-encoded before form encoding.
       'dt': Uri.encodeComponent(
         _encrypt(
@@ -147,6 +158,7 @@ final class PasswordSmsLoginClient {
     fields,
     buvid: buvid,
     endpoint: 'app_password_sms_login',
+    profile: profile,
     post: post,
     referer: referer,
     context: context,
@@ -298,6 +310,7 @@ final class PasswordSmsLoginClient {
     }
     final parsed = AppPassportClient(
       api,
+      profile: profile,
       clock: _clock,
     ).parseLogin(success, endpoint: 'app_password_sms_login');
     final credentials = parsed.credentials;
@@ -324,7 +337,7 @@ final class PasswordSmsLoginClient {
       await _request(
         '/x/passport-login/oauth2/login',
         {
-          ..._base(buvid),
+          ..._loginFields(buvid),
           ...await _device(key.key, context),
           ..._proof(captcha, proof),
           'username': username,
@@ -354,7 +367,7 @@ final class PasswordSmsLoginClient {
     final root = await _request(
       '/x/passport-login/sms/send',
       {
-        ..._base(buvid),
+        ..._loginFields(buvid),
         ..._proof(captcha, proof),
         'cid': countryCode,
         'tel': phone,
@@ -386,7 +399,7 @@ final class PasswordSmsLoginClient {
       await _request(
         '/x/passport-login/login/sms',
         {
-          ..._base(buvid),
+          ..._loginFields(buvid),
           ...await _device(key.key, context),
           ..._proof(captcha, proof),
           'cid': countryCode,
@@ -504,14 +517,9 @@ final class PasswordSmsLoginClient {
       await _request(
         '/x/passport-login/oauth2/access_token',
         {
-          'build': '2001100',
-          'buvid': buvid,
+          ..._passportFields(buvid),
           'code': _string(data['code']),
-          'disable_rcmd': '0',
           'grant_type': 'authorization_code',
-          'local_id': buvid,
-          'mobi_app': 'android_hd',
-          'platform': 'android',
         },
         buvid,
         context,

@@ -1,14 +1,18 @@
 package dev.bilisail.bilisail
 
 import android.app.Activity
+import android.app.ActivityManager.TaskDescription
 import android.content.ComponentName
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Canvas
 import android.os.Build
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 
 class AppIconHandler(private val activity: Activity, messenger: BinaryMessenger) {
     private val channel = MethodChannel(messenger, "bilisail/app_icon")
+    private var taskTitle: String? = null
     // Keep class names in the production namespace; packageName also includes
     // .test for development builds, so ComponentName must use both separately.
     private val aliases = mapOf(
@@ -60,11 +64,35 @@ class AppIconHandler(private val activity: Activity, messenger: BinaryMessenger)
                 manager.setComponentEnabledSetting(component, state(name), PackageManager.DONT_KILL_APP)
             }
         }
-        activity.setTaskDescription(android.app.ActivityManager.TaskDescription(
-            activity.applicationInfo.loadLabel(manager).toString(),
-            android.graphics.BitmapFactory.decodeResource(activity.resources,
-                if (icon == "bilibili") R.mipmap.ic_launcher_bilibili else R.mipmap.ic_launcher),
-        ))
+        updateTask(icon)
+    }
+
+    fun setTaskTitle(title: String) {
+        taskTitle = title
+        updateTask(currentIcon())
+    }
+
+    // Recents receives one description for both properties. A page change
+    // must keep the chosen icon, and an icon change must keep the page title.
+    private fun updateTask(icon: String) {
+        val iconRes = if (icon == "bilibili") R.mipmap.ic_launcher_bilibili else R.mipmap.ic_launcher
+        val label = taskTitle ?: activity.applicationInfo.loadLabel(activity.packageManager).toString()
+        activity.setTaskDescription(taskDescription(label, iconRes))
+    }
+
+    @Suppress("DEPRECATION")
+    private fun taskDescription(label: String, iconRes: Int): TaskDescription = when {
+        Build.VERSION.SDK_INT >= 33 -> TaskDescription.Builder().setLabel(label).setIcon(iconRes).build()
+        Build.VERSION.SDK_INT >= 28 -> TaskDescription(label, iconRes)
+        else -> {
+            // API 26–27 load the adaptive XML but still require a bitmap for Recents.
+            val drawable = requireNotNull(activity.getDrawable(iconRes))
+            val size = activity.resources.getDimensionPixelSize(android.R.dimen.app_icon_size)
+            val bitmap = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
+            drawable.setBounds(0, 0, size, size)
+            drawable.draw(Canvas(bitmap))
+            TaskDescription(label, bitmap)
+        }
     }
 
     fun close() { channel.setMethodCallHandler(null) }

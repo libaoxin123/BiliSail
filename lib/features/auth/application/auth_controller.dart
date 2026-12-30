@@ -22,7 +22,18 @@ class AuthController extends Notifier<AuthState> {
     return repository.current;
   }
 
-  void signIn() => unawaited(ref.read(authRepositoryProvider).signIn());
+  bool get canSelectAppClient =>
+      ref.read(authRepositoryProvider) is AppLoginRepository;
+
+  void signIn(AppClientKind clientKind) {
+    final repository = ref.read(authRepositoryProvider);
+    if (repository is AppLoginRepository) {
+      unawaited(repository.signIn(clientKind: clientKind));
+    } else {
+      unawaited(repository.signIn());
+    }
+  }
+
   void cancelSignIn() => ref.read(authRepositoryProvider).cancelSignIn();
   Future<void> signOut() => ref.read(authRepositoryProvider).signOut();
 
@@ -34,8 +45,8 @@ class AuthController extends Notifier<AuthState> {
 
   bool get passwordSmsSupported =>
       ref.read(authRepositoryProvider) is PasswordSmsAuthRepository;
-  PasswordSmsLoginAttempt? beginPasswordSmsLogin() =>
-      _passwordSms.beginPasswordSmsLogin();
+  PasswordSmsLoginAttempt? beginPasswordSmsLogin(AppClientKind clientKind) =>
+      _passwordSms.beginPasswordSmsLogin(clientKind: clientKind);
   Future<PasswordSmsLoginStep> loginWithPassword(
     PasswordSmsLoginAttempt attempt,
     String username,
@@ -65,17 +76,4 @@ class AuthController extends Notifier<AuthState> {
     PasswordSmsLoginAttempt attempt,
     String code,
   ) => _passwordSms.verifyLoginPhone(attempt, code);
-
-  WebAuthRepository? get _webAuth {
-    final repository = ref.read(authRepositoryProvider);
-    return repository is WebAuthRepository ? repository : null;
-  }
-
-  WebLoginAttempt? beginWebLogin() => _webAuth?.beginWebLogin();
-  Future<void> completeWebLogin(
-    WebLoginAttempt attempt,
-    List<LoginCookie> cookies,
-  ) async {
-    await _webAuth?.completeWebLogin(attempt, cookies);
-  }
 }

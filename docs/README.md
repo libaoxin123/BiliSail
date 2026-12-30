@@ -1,6 +1,6 @@
 # BiliSail（哔帆）设计文档
 
-2026-11-12：已移除 fvp／MDK，当前仅使用 media_kit。历史文档中的双后端实现、SDK、命令及测试记录保留当时事实，不再作为现行入口；清理与设置兼容见[移除记录](validation/fvp-removal-2026-11-12.md)。
+常规播放使用 media_kit。Android 10 及以上可为带 JOC 的 Dolby Digital Plus 节目选用系统杜比播放链路。五端能力及设备验证见[杜比全景声播放方案](dolby-atmos-playback.md)。早期 fvp／MDK 的清理与设置兼容见[移除记录](validation/fvp-removal-2026-11-12.md)。
 
 设计与实现日期：2026-10-05。状态：已创建 0.1.0 Windows 预览工程；完整设计仍是后续路线，当前能力与验证边界见 [M0 实测记录](validation/m0-results.md) 和 [根 README](../README.md)。
 
@@ -10,6 +10,12 @@
 
 | 文档 | 内容 |
 | --- | --- |
+| [消息 gRPC 与收藏夹读取](validation/grpc-messages-and-favorites.md) | 私信与未读数按账号选择协议，系统通知分页，收藏夹与视频互动状态读取，风控和验证范围 |
+| [Android TV 全功能实施方案](android-tv/README.md) | 实施中。电视遥控器交互、现有 Android 功能覆盖、双架构 APK、开发顺序和逐项验收表 |
+| [移动端小窗播放方案](ui-redesign/mobile-mini-player.md) · [交互稿](ui-redesign/mobile-mini-player-preview.html) · [四屏对照](ui-redesign/mobile-mini-player-layouts.png) | Android／iOS 跨页浮窗、系统画中画、返回自动小窗、会话交接与真机验收 |
+| [移动端播放器控件](ui-redesign/mobile-player-controls.md) · [交互稿](ui-redesign/mobile-player-controls-preview.html) | 标题、电量与时间、左侧锁定、右侧截图，覆盖横竖屏、精简小窗、精选与上下滑 |
+| [移动端播放状态栏](validation/mobile-playback-status-bar-2026-11-06.md) | 全屏切换、iOS 旋转与前台恢复、Android 多窗口和顶部弹幕 |
+| [精选视频流接入提案](ui-redesign/featured-video-feed-2026-11-28.md) | Windows 精选与移动 Story 请求、游客抽样、宽窄屏样式稿及播放手势设计 |
 | [互动视频](validation/interactive-video.md) | 剧情节点与片尾选项、同 CID 分支、公开只读验证 |
 | [macOS 评论选图与窗口归属](validation/macos-comment-image-picker-2026-11-18.md) | 显式调用视图、异步 sheet、重入／关闭保护和平台验证边界 |
 | [Windows 评论选图与窗口归属](validation/windows-comment-image-picker-2026-11-18.md) | 显式调用视图、独立 STA、重入／取消／关闭保护与离线回归 |
@@ -30,6 +36,7 @@
 | [点播提前截断错误恢复](validation/prefetch-read-error-coverage-2026-11-15.md) | 提前读断分类遗漏、TLS／分片错误审查、统一恢复入口及缓存耗尽前回归 |
 | [桌面滚轮动画与参数](validation/scroll-animation-switch-2026-11-15.md) | 弹簧／Chromium／多平台平滑、曲线与倍率、设置持久化、嵌套与标签状态及未构建边界 |
 | [密码／短信 App 登录](validation/password-sms-app-login-2026-11-15.md) | App 双凭据、真实 -105／fullpage 验证、注册刷新与取消、推荐设置提示移除 |
+| [App 登录凭据自动续期](validation/app-session-refresh-2026-12-12.md) | Android Passport 授权检查、凭据轮换、旧授权确认、失败恢复与升级兼容 |
 | [Windows 有声停帧](validation/windows-video-freeze-2026-11-15.md) | 硬解 warning、音频进度掩盖视频故障、整对有界恢复及原生故障注入边界 |
 | [Android 缓冲与重加载排查](validation/android-rebuffer-reload-2026-11-15.md) | 小米 Android 16 日志、真实缓存暂停与充足缓存时重开、静默探测／回退缓存边界及归因限制 |
 | [全平台 WebView 与 Linux 登录](validation/webview-all-linux-2026-11-14.md) | webview_all 迁移、私有 Cookie、Linux 原生与 helper 打包验证 |
@@ -42,6 +49,7 @@
 | [历史续播与默认 CDN](validation/resume-startup-cdn-2026-11-14.md) | Windows 历史续播等待、PiliPlus 默认选线对照、自动模式常规 CDN 优先及验证 |
 | [点播预读断流恢复](validation/prefetch-network-recovery-2026-11-14.md) | 缓存仍可播放时的网络恢复探测、提前重开、PiliPlus 对比与受控断流回归 |
 | [响应式布局阈值与播放页样式](validation/responsive-layout-settings-2026-11-14.md) | 卡片与导航阈值、视频／影视／直播分栏宽度、画面下方信息及自动样式切换 |
+| [首次使用与快速设置](validation/quick-setup.md) | 首次和升级引导、六步本地预览、卡片列数阈值、草稿与确认保存 |
 | [视频侧栏重建与生命周期](validation/video-sidebar-lifecycle-2026-11-14.md) | 开关局部更新、播放器内容复用、隐藏态 Ticker／可见性边界及回归证据 |
 | [评论区滚动条拖动跳变](validation/comments-scrollbar-drag-2026-11-15.md) | 变高评论总长估算、逐行高度测量、鼠标滑块拖动及懒加载边界 |
 | [评论区滚动生命周期复查](validation/comments-scroll-lifecycle-2026-11-14.md) | 行内表情可见性与请求取消、分页无效调度、手势资源及 500 条列表释放回归 |
@@ -85,16 +93,25 @@
 | [解码与输出设置](validation/gpu-device-settings-2026-11-07.md) | Android 直出入口常驻、后端切换、GPU 选择移除、旧设置兼容与验证边界 |
 | [fvp 直出启动黑屏修复](validation/android-fvp-direct-black-2026-11-07.md) | 空纹理消费误报、原生暂停屏障、连续打开及截图像素回归 |
 | [Android 解码直出与 SurfaceView](validation/android-surface-output-2026-11-07.md) | 两后端纹理直出实验设置、4K60 H.264 约 25 Mbps／3× 实机对照、HC／HCPP 原型与限制 |
+| [Android 独立视频层第一阶段与 HCPP 复测](validation/android-surface-output-2026-12-30.md) | 小米 13 上对照三种 mpv 输出、Skia 与 Impeller、HC 与 HCPP，分开测量视频和弹幕前景呈现、应用 CPU 与整机 GPU |
+| [Android 原生视频底层与透明 Flutter 前景](validation/android-layered-output-2026-12-30.md) | 小米 13 上绕开 PlatformView，对照独立分层、直出纹理和 HC，验证全屏前后画面、弹幕呈现与资源占用 |
+| [Android 独立分层接入实际播放页](validation/android-layered-playback-2026-12-30.md) | 普通构建的可选输出、适用范围、缩放和截图对照，HDR、杜比视界与全景声实机回归 |
+| [Android HDR 与杜比共用独立分层](validation/android-layered-hdr-2026-12-30.md) | 第三阶段切换显示宿主，对照系统颜色信息、视频层与弹幕前景呈现、应用 CPU 和整机 GPU |
+| [Android 4K60 HDR 三路实测](validation/android-hdr-direct-2026-12-30.md) | 第四阶段对照 mpv 直出、Media3 直出与 gpu-next，检查 HDR10、HLG、色阶、实际呈现和合成开销 |
+| [Android 独立分层 HDR 直出](validation/android-layered-hdr-release-2026-12-30.md) | 第五阶段接入普通构建，验证公开在线 4K60、画质切换、截图色阶和连续播放 |
 | [迷你小窗与置顶](validation/mini-player-2026-11-07.md) | 桌面置顶、尺寸与位置恢复，Android 画中画、移动应用内浮窗，以及 #102 关闭黑屏与 macOS 关闭竞态修复 |
 | [可选 fvp 播放后端](validation/fvp-backend-2026-11-07.md) | 默认 media_kit、设置切换、固定 MDK 资产、分轨与生命周期、实机对照边界 |
 | [Android fvp 原生进程隔离](validation/android-fvp-process-isolation-2026-11-07.md) | 子进程崩溃保留主界面、脱敏诊断、显式重新打开及受控故障验证 |
 | [两后端统一缓冲窗口](validation/unified-buffer-window-2026-11-07.md) | 普通播放最多 2 分钟、预览 5 秒、相同素材的原生对照验证 |
 | [Predidit 播放链路](validation/predidit-playback-2026-11-23.md) | 当前依赖、每源加载和跨平台生命周期修复 |
+| [Windows FFmpeg 9.1 播放库](validation/windows-ffmpeg-9.1-seek.md) | 分片 MP4 回跳对照、HLS 补丁移植、10 位 HDR 与 DD+ 透传验证 |
 | [Windows 与 Android 原生 HDR 输出](validation/windows-android-native-hdr.md) | 杜比视界 RPU、10 位视频面、SDR 回退与实机合成层验证 |
+| [杜比全景声播放方案](dolby-atmos-playback.md) | Windows、Android 首期及 Linux、iOS、macOS 路线，片源与设备验收条件 |
+| [Linux 原生 HDR 与 HDMI 全景声](validation/linux-hdr-atmos.md) | Wayland 10 位呈现、P5／P8 逐帧 RPU、HDMI DD+ 与实机验收 |
 | [个人媒体 fork 统一维护](validation/media-kit-personal-fork-2026-11-07.md) | 官方基线、八个固定 Git 包、libmpv 源码／资产、平台修复和验证边界 |
 | [整体架构](architecture.md) | 产品范围、技术栈、模块依赖、目录、状态管理、存储和平台适配 |
 | [设置页日志压缩导出](validation/log-export-2026-11-06.md) | 核心与播放日志、脱敏和容量限制、各平台默认保存位置及验证边界 |
-| [项目宣传视频脚本](marketing/promotional-video-script.md) | 2026-11-22《从掌心到宽屏》，60 秒逐镜脚本、播放页动态重排实录及各平台画面来源 |
+| [项目宣传视频脚本](marketing/promotional-video-script.md) | 2026-11-28《今天看什么？》，60 秒功能快剪、横竖屏实录与平台布局预览、原创配乐及剪辑工程 |
 | [推荐流设置](recommendation-settings-design.md) | PiliPlus 11 项对应、查询级过滤与刷新保留、性能约束及验证 |
 | [App 推荐接入](app-recommendation-design.md) | Web/App 来源、独立设备标识、扫码授权、安全凭据及服务端反馈 |
 | [App 推荐有效性调查](validation/app-recommendation-investigation-2026-11-10.md) | #107 的实际接口与身份、PiliPlus 空参数签名差异、其他客户端对照及游客验证边界 |
@@ -115,7 +132,7 @@
 | [应用图标](../assets/branding/README.md) | 小电视与船帆角标、保留候选方案、官网参考和平台资源 |
 | [应用图标切换](validation/app-icon-switching.md) | 哔帆／原始小电视、各平台生效范围、持久化与验证边界 |
 | [CI/CD 与安装包](validation/ci-cd.md) | GitHub Actions 五端构建、Android 固定签名、Windows 安装包、macOS arm64／Intel x64 DMG、iOS 未签名 IPA、Linux Flatpak／AppImage 与预览 Release 草稿 |
-| [iOS 与 Linux 平台接入](validation/ios-linux.md) | iOS 未签名 IPA、Linux Flatpak／AppImage、原生封装、网页登录限制及未验收项 |
+| [iOS 与 Linux 平台接入](validation/ios-linux.md) | iOS 未签名 IPA、Linux Flatpak／AppImage／DEB、原生封装、网页登录限制及未验收项 |
 | [近期三项界面修复与发布验收](validation/ui-fixes-release-2026-10-09.md) | 顶部标签跟随、点击控件鼠标保护、滑动封面保留的 Windows 构建与测试 |
 | [macOS 发布启动与安全存储](validation/macos-release-startup.md) | ad-hoc 权限约束、传统 Keychain、同产物启动／跨进程凭据验证与升级验收 |
 | [macOS 双标签播放崩溃](validation/macos-dual-playback-crash.md) | 原生 multiview 断言、窗口能力检查、应用内双标签与验证边界 |
@@ -128,7 +145,7 @@
 | [空间与消息反馈修复](validation/profile-message-fixes-2026-11-05.md) | 空间头图徽章、隐私提示与操作、私信助手入口及宽窄屏通知布局 |
 | [UP 主主页应用内举报](validation/profile-report-2026-11-05.md) | 内容多选、可选理由、空间 Cookie/CSRF 单次提交、账号隔离与验证边界 |
 | [搜索历史与热搜](validation/search-discovery-2026-11-01.md) | 居中搜索动效、宽窄屏入口、账号历史存储、热搜协议与自动验证边界 |
-| [密码、短信与移动登录窗口](validation/password-sms-login.md) | 三种 Web 登录、交互验证码、安全会话与小屏/键盘布局 |
+| [密码、短信与移动登录窗口](validation/password-sms-login.md) | 历史网页登录实现与布局记录，现行入口见[统一登录](unified-login-design.md) |
 | [播放、直播与弹幕](playback-and-danmaku.md) | DASH 分轨、播放状态机、直播连接、渲染时钟与性能 |
 | [PiliPlus 播放入口与双后端换源复用](validation/player-source-reuse-2026-11-12.md) | EDL、SDK 事件、取消额外音频轮询、兼容实例复用与 fvp 平台边界 |
 | [media_kit 与 fvp 播放后端重构方案](player-backend-refactor-design.md) | 共享状态机、原生适配接口、两端行为差异、迁移顺序与验收矩阵；[实施与验证](validation/player-backend-refactor-2026-11-08.md) |
@@ -142,6 +159,7 @@
 | [1080P60 播放请求对照](validation/playurl-quality-2026-11-01.md) | PiliPlus 请求上下文、最高档发现／缺档补取、普通账号在线证据与大会员验收边界 |
 | [播放地址内容不可用重试](validation/playurl-unavailable-retry-2026-11-05.md) | DASH 缺失／未分类业务错误恢复、网络与 WBI 共享次数预算、取消／账号／超时边界 |
 | [无音轨视频播放](validation/silent-video-playback-2026-11-08.md) | BV1fTnZ6LEvr 的明确无音轨响应、完整播放契约和 Windows 两后端在线验证 |
+| [投屏遥控与连播](validation/casting-remote-player.md) | 官方 Android 投屏协议、电视进度与画质、独立选集和连播归属 |
 | [DLNA 投屏](validation/dlna-casting.md) | 视频／影视／直播、默认兼容播放、可选电视弹幕、生命周期及设备验收边界 |
 | [DLNA 多网卡与 IPv4／IPv6](validation/dlna-multicast-dual-stack-2026-11-14.md) | 每接口组播出口、链路本地 scope、多端点回退、搜索资源与自动测试边界 |
 | [云视听投屏加载失败修复](validation/casting-compatibility-regression-2026-11-14.md) | 自动身份投屏导致的回归、恢复直链默认路径、显式实验模式与回归验证 |
@@ -154,6 +172,7 @@
 | [弹幕调度与图像缓存合成优化](validation/playback-composition-performance-2026-10-28.md) | 当前播放链路、静止/等待停帧、PiliPlus 设计取舍和 Windows Profile 对照 |
 | [滚动与混合弹幕性能复查](validation/scrolling-mixed-danmaku-performance-2026-10-28.md) | 逐帧分配、直接绘制、混合覆盖顺序和图集候选对照 |
 | [首页推荐与三类播放性能热点](validation/performance-hotspots-2026-10-11.md) | 当前源码定位、图片／播放器／影视／直播结构探针、优化优先级与验收方案 |
+| [工作区、弹幕、图片与下载优化](validation/performance-2026-12-13.md) | 动态长跳、隐藏页布局、压力回收、章节与聊天更新、下载与 API 调度的工作量对照和回归边界 |
 | [Windows 播放器与网页 GPU 对照分析](validation/windows-player-gpu-analysis-2026-10-12.md) | copy-back、ANGLE／纹理复制、空弹幕调度、纯视频 GPU 实测与优化顺序 |
 | [Windows 公开 4K60 播放性能](validation/windows-4k60-playback-2026-11-05.md) | Blender 公开素材、实际硬解、弹幕／控件叠加、Profile 稳态采样与瓶颈边界 |
 | [Android 4K60 播放热点](validation/android-4k60-playback-2026-11-05.md) | 真机硬解／高刷合成、Perfetto 热点、HTTP 弱网模拟及音画同步边界 |
@@ -180,6 +199,7 @@
 | [Windows 全屏弹幕与 Skia 对照](validation/windows-skia-playback-2026-11-01.md) | 实际硬解、PiliPlus 渲染后端差异、真实视频交叉对照及验证边界 |
 | [直通硬解调研与方案](hardware-decoding-plan-2026-11-01.md) | #44 发布追溯、Bili.Libre.Speed／Predidit 路径、各平台硬解设置与自有 fork 分阶段维护 |
 | [Windows ANGLE 直通硬解](validation/windows-angle-direct-hwdec-2026-11-01.md) | copy 回退修复、PiliPlus 实际链路差异、三组 Profile 交叉对照及原生验收边界 |
+| [Apple EDR 视频与 JOC 音频输出](validation/apple-edr-joc.md) | macOS／iOS 的 gpu-next Metal 显示面、RPU、正式播放器的 JOC 音频输出与设备验证范围 |
 | [Windows 杜比视界 Profile 5 偏色](validation/dolby-vision-profile5-2026-11-02.md) | 解码前色彩转换、公开 Dolby 样片、实际纹理颜色回归与平台边界 |
 | [跨平台杜比视界与兼容回退](validation/dolby-vision-cross-platform-2026-11-03.md) | Android RPU／gpu-next 真机对照、原生能力检查、共享兼容流回退及各平台未测项 |
 | [听视频与音频控件](validation/listen-video.md) | 独立音轨、常驻响应式控件、切换／检查点及原生验证 |
@@ -192,6 +212,7 @@
 | [单标签导航与顶部滚动](validation/single-page-navigation.md) | 单标签恢复、Android 默认值、播放与空间返回链及历史滚动验证 |
 | [顶部连续滚动与子标签吸附](validation/continuous-scroll-headers-2026-10-31.md) | 首页、我的与用户主页的距离联动、淡出、吸附与保留列表生命周期 |
 | [首页子频道协议](validation/home-subtabs.md) | 各首页列表的端点、游标与前序接入记录 |
+| [应用过渡动画验证](validation/app-transitions.md) | 动态全文与行高、评论返回、精选手势、桌面选中反馈、登录标题及 Windows Profile 对照 |
 | [窄屏一级导航动效](validation/primary-navigation-motion.md) | 底栏不透明滑入、隐藏根分支构建复用与历史验证边界 |
 | [窄屏底栏切换复查](validation/primary-navigation-performance-2026-10-28.md) | Windows/Android 共用分页器活动隔离、设置表单复用和底栏过渡 |
 | [窄屏视频卡切页与生命周期分析](validation/narrow-video-card-navigation-analysis-2026-10-30.md) | 页面保留与局部更新、真实账号 Windows Profile、深滚动／快速切换和优化顺序 |
@@ -226,7 +247,7 @@
 | [Windows 播放窗打开性能](validation/dual-playback-open-performance-2026-10-28.md) | 首帧前同步等帧热点、窗口初始尺寸、Profile 前后对照与验收 |
 | [云端进度与续播](validation/cloud-playback-progress.md) | 播放进度上报、本地优先/云端补充、账号和源隔离、Windows 验证边界 |
 | [点播打开优化](validation/playback-startup.md) | CDN 对照、共享准备预算、可取消外部音轨加载和 Windows 竞态验证 |
-| [云端观看历史](validation/cloud-watch-history.md) | 当前账号云列表、游标分页、统计补齐与观看日期、离线验证边界 |
+| [云端观看历史](validation/cloud-watch-history.md) | 当前账号云列表、游标分页、观看进度与日期、离线验证边界 |
 | [界面控件与设置](validation/ui-controls.md) | 播放配置、头像、动态/直播卡、空降助手和账户交互验证 |
 | [工作区弹窗一致性](validation/workspace-dialogs.md) | 双/多标签统一窗口内弹层、双 View 路由归属及回归验证 |
 | [播放页与评论交互](validation/video-comments.md) | 官方桌面风格双标签、折叠合集、评论与楼中楼触底自动加载及验证 |
@@ -248,8 +269,8 @@
 | [快捷键重构实施记录](shortcut-system/implementation-results.md) | 单入口分发、页面能力、全屏／录制／图片作用域、异步媒体目标及验证边界 |
 | [音量提示与快捷键焦点](validation/keyboard-feedback-focus.md) | 音量百分比、标点键回退、评论焦点与关闭标签 |
 | [设置分类、侧键与字体](validation/settings-tabs-fonts.md) | 设置专属分类、关闭标签快捷键、鼠标侧键录制和默认 HarmonyOS Sans |
-| [内置与系统字体选择](validation/font-selection.md) | HarmonyOS Sans、Windows/macOS 已安装字体搜索、独立界面/弹幕偏好与普惠体移除 |
-| [关于页与每日更新检查](validation/app-updates.md) | GitHub 地址、手动检查、每日首次启动提醒与 Release 跳转 |
+| [内置与系统字体选择](validation/font-selection.md) | 默认抖音美好体、HarmonyOS Sans、Windows/macOS 已安装字体搜索与独立弹幕偏好 |
+| [关于页与应用内更新](validation/app-updates.md) | 每日检查与手动提醒、GitHub 附件选取、镜像下载、完整性校验与各平台安装入口 |
 | [视频编解码设置](validation/video-codec-settings.md) | H.264/HEVC/AV1 偏好、自动/软件解码、SDK 差异与验证边界 |
 | [视频 CDN 设置与测速](validation/video-cdn.md) | 自动／运营商与具体节点、点击展开测速、旧设置兼容、备用与取消 |
 | [悬停预览加载延迟](validation/video-preview-loading.md) | 官网无音轨预览、cid 直传、CDN 顺序、启动预算、静止窗口与首帧切换 |

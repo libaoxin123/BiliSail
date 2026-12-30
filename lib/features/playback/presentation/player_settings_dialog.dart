@@ -1,12 +1,23 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../shared/ui/app_dialog.dart';
+import '../../../shared/ui/full_screen_direction_setting.dart';
+import '../../../shared/ui/settings_group.dart';
+import '../../../core/presentation/television_scope.dart';
+import '../../../shared/ui/television_step_slider.dart';
+import '../../../shared/ui/video_continuation_setting.dart';
 import '../../../shared/ui/playback_rate_options_setting.dart';
 import '../../../shared/ui/danmaku_settings_controls.dart';
+import '../../../shared/ui/android_audio_output_settings.dart';
+import '../../../shared/ui/mobile_mini_player_settings.dart';
+import '../../../shared/ui/network_quality_settings.dart';
 import '../../../shared/ui/player_controls_mode_setting.dart';
+import '../../../shared/ui/sponsor_block_server_setting.dart';
+import '../../../shared/ui/system_font_picker.dart';
 import '../../settings/application/settings_controller.dart';
 import '../../settings/domain/app_settings.dart';
 import '../application/playback_session.dart';
@@ -16,15 +27,25 @@ Future<void> showPlayerSettings(
   BuildContext context, {
   int tab = 0,
   PlaybackSession? session,
+  ValueNotifier<FullScreenDirection>? directionOverride,
 }) => showAppDialog<void>(
   context: context,
-  builder: (_) => _PlayerSettingsDialog(tab: tab, session: session),
+  builder: (_) => _PlayerSettingsDialog(
+    tab: tab,
+    session: session,
+    directionOverride: directionOverride,
+  ),
 );
 
 class _PlayerSettingsDialog extends ConsumerStatefulWidget {
-  const _PlayerSettingsDialog({required this.tab, this.session});
+  const _PlayerSettingsDialog({
+    required this.tab,
+    this.session,
+    this.directionOverride,
+  });
   final int tab;
   final PlaybackSession? session;
+  final ValueNotifier<FullScreenDirection>? directionOverride;
   @override
   ConsumerState<_PlayerSettingsDialog> createState() =>
       _PlayerSettingsDialogState();
@@ -67,15 +88,28 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
         padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
         child: Text('$label  ${suffix ?? value.toStringAsFixed(2)}'),
       ),
-      Slider(
-        key: key,
-        value: value.clamp(min, max),
-        min: min,
-        max: max,
-        divisions: divisions,
-        onChanged: (value) =>
-            unawaited(_update((current) => change(current, value))),
-      ),
+      if (TelevisionScope.active(context))
+        TelevisionStepSlider(
+          key: key,
+          label: label,
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          divisions: divisions ?? 100,
+          fractionDigits: 2,
+          save: (value) =>
+              unawaited(_update((current) => change(current, value))),
+        )
+      else
+        Slider(
+          key: key,
+          value: value.clamp(min, max),
+          min: min,
+          max: max,
+          divisions: divisions,
+          onChanged: (value) =>
+              unawaited(_update((current) => change(current, value))),
+        ),
     ],
   );
 
@@ -108,6 +142,7 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                       child: Text('播放器设置', style: TextStyle(fontSize: 18)),
                     ),
                     IconButton(
+                      autofocus: TelevisionScope.active(context),
                       tooltip: '关闭',
                       onPressed: () => Navigator.pop(context),
                       icon: const Icon(Icons.close),
@@ -141,21 +176,80 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                   children: [
                     ListView(
                       children: [
+                        if (widget.directionOverride case final direction?)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: ValueListenableBuilder(
+                              valueListenable: direction,
+                              builder: (_, value, _) =>
+                                  FullScreenDirectionSetting(
+                                    value: value,
+                                    globalDirection: s.fullScreenDirection,
+                                    onChanged: (choice) =>
+                                        direction.value = choice,
+                                  ),
+                            ),
+                          ),
                         Padding(
                           padding: const EdgeInsets.symmetric(horizontal: 16),
                           child: PlayerControlsModeSetting(
                             value: s.playerControlsMode,
+                            doubleTapAction: s.playerDoubleTapAction,
                             onChanged: (mode) => unawaited(
                               _update(
                                 (c) => c.copyWith(playerControlsMode: mode),
                               ),
                             ),
+                            onDoubleTapChanged: (action) => unawaited(
+                              _update(
+                                (c) =>
+                                    c.copyWith(playerDoubleTapAction: action),
+                              ),
+                            ),
                           ),
                         ),
+                        if (widget.session case final session?
+                            when session.supportsVideoEnhancements)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: ListenableBuilder(
+                              listenable: session,
+                              builder: (context, _) => SettingChoice(
+                                title: '当前视频超分辨率',
+                                subtitle: '仅本次播放有效，切换视频或分集后恢复全局设置。',
+                                value:
+                                    session.videoEnhancements.superResolution,
+                                choices: const {
+                                  SuperResolution.off: '关闭',
+                                  SuperResolution.efficiency: '效率',
+                                  SuperResolution.quality: '画质',
+                                },
+                                onChanged: session.setCurrentSuperResolution,
+                              ),
+                            ),
+                          ),
+                        if (widget.session?.supportsVideoEnhancements ?? true)
+                          SwitchListTile(
+                            title: const Text('插帧（实验性）'),
+                            subtitle: const Text(
+                              '全局设置，仅在支持显示同步的 SDR 点播画面中混合相邻帧。',
+                            ),
+                            value: s.frameInterpolation,
+                            onChanged: (value) => unawaited(
+                              _update(
+                                (c) => c.copyWith(frameInterpolation: value),
+                              ),
+                            ),
+                          ),
                         _switch(
                           '自动播放',
                           s.autoPlay,
                           (c, v) => c.copyWith(autoPlay: v),
+                        ),
+                        _switch(
+                          '精选／上下滑自动播放',
+                          s.featuredAutoPlay,
+                          (c, v) => c.copyWith(featuredAutoPlay: v),
                         ),
                         SwitchListTile(
                           title: const Text('自动跳过官方片头／片尾'),
@@ -171,26 +265,46 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                         ),
                         ListTile(
                           title: const Text('播放模式'),
-                          subtitle: DropdownButton<PlaybackMode>(
-                            isExpanded: true,
-                            value: s.playbackMode,
-                            items: [
-                              for (final mode in PlaybackMode.values)
-                                DropdownMenuItem(
-                                  value: mode,
-                                  child: Text(mode.label),
-                                ),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              const Text('精选和上下滑单独设置。'),
+                              DropdownButton<PlaybackMode>(
+                                isExpanded: true,
+                                value: s.playbackMode,
+                                items: [
+                                  for (final mode in PlaybackMode.values)
+                                    DropdownMenuItem(
+                                      value: mode,
+                                      child: Text(mode.label),
+                                    ),
+                                ],
+                                onChanged: (mode) {
+                                  if (mode != null) {
+                                    unawaited(
+                                      _update(
+                                        (c) => c.copyWith(playbackMode: mode),
+                                      ),
+                                    );
+                                  }
+                                },
+                              ),
                             ],
-                            onChanged: (mode) {
-                              if (mode != null) {
-                                unawaited(
-                                  _update(
-                                    (c) => c.copyWith(playbackMode: mode),
-                                  ),
-                                );
-                              }
-                            },
                           ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: VideoContinuationSetting(
+                            value: s.videoContinuation,
+                            onChanged: (v) => _update(
+                              (c) => c.copyWith(videoContinuation: v),
+                            ),
+                          ),
+                        ),
+                        _switch(
+                          '精选／上下滑自动连播',
+                          s.featuredAutoAdvance,
+                          (c, v) => c.copyWith(featuredAutoAdvance: v),
                         ),
                         _switch(
                           '双指缩小视频（0.75–2 倍）',
@@ -228,62 +342,73 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                           s.highEnergyProgressEnabled,
                           (c, v) => c.copyWith(highEnergyProgressEnabled: v),
                         ),
-                        ListTile(
-                          title: const Text('视频默认清晰度'),
-                          subtitle: DropdownButton<int>(
-                            isExpanded: true,
-                            value: s.preferredQuality,
-                            items: [
-                              for (final q in AppSettings.supportedQualities)
-                                DropdownMenuItem(
-                                  value: q,
-                                  child: Text(videoQualityLabel(q)),
-                                ),
-                            ],
-                            onChanged: (q) {
-                              if (q != null) {
-                                unawaited(
-                                  _update(
-                                    (c) => c.copyWith(preferredQuality: q),
+                        if (ref.watch(networkQualitySupportedProvider) &&
+                            !TelevisionScope.active(context))
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: NetworkQualitySettings(
+                              settings: s,
+                              onUpdate: _update,
+                            ),
+                          )
+                        else ...[
+                          ListTile(
+                            title: const Text('视频默认清晰度'),
+                            subtitle: DropdownButton<int>(
+                              isExpanded: true,
+                              value: s.preferredQuality,
+                              items: [
+                                for (final q in AppSettings.supportedQualities)
+                                  DropdownMenuItem(
+                                    value: q,
+                                    child: Text(videoQualityLabel(q)),
                                   ),
-                                );
-                              }
-                            },
-                          ),
-                        ),
-                        ListTile(
-                          title: const Text('直播默认清晰度'),
-                          subtitle: DropdownButton<int>(
-                            key: const ValueKey('preferred-live-quality'),
-                            isExpanded: true,
-                            value: s.preferredLiveQuality,
-                            items: [
-                              for (final option
-                                  in AppSettings.liveQualityOptions.entries)
-                                DropdownMenuItem(
-                                  value: option.key,
-                                  child: Text(option.value),
-                                ),
-                            ],
-                            onChanged: (quality) {
-                              if (quality != null) {
-                                unawaited(
-                                  _update(
-                                    (c) => c.copyWith(
-                                      preferredLiveQuality: quality,
+                              ],
+                              onChanged: (q) {
+                                if (q != null) {
+                                  unawaited(
+                                    _update(
+                                      (c) => c.copyWith(preferredQuality: q),
                                     ),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                          ListTile(
+                            title: const Text('直播默认清晰度'),
+                            subtitle: DropdownButton<int>(
+                              key: const ValueKey('preferred-live-quality'),
+                              isExpanded: true,
+                              value: s.preferredLiveQuality,
+                              items: [
+                                for (final option
+                                    in AppSettings.liveQualityOptions.entries)
+                                  DropdownMenuItem(
+                                    value: option.key,
+                                    child: Text(option.value),
                                   ),
-                                );
-                              }
-                            },
+                              ],
+                              onChanged: (quality) {
+                                if (quality != null) {
+                                  unawaited(
+                                    _update(
+                                      (c) => c.copyWith(
+                                        preferredLiveQuality: quality,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              },
+                            ),
                           ),
-                        ),
-                        const Padding(
-                          padding: EdgeInsets.symmetric(horizontal: 16),
-                          child: Text(
-                            '用于新打开的直播间；自动由服务端选择清晰度，权限和直播源限制仍适用。当前直播间的手动选择保持不变。',
+                          const Padding(
+                            padding: EdgeInsets.symmetric(horizontal: 16),
+                            child: Text(
+                              '用于新打开的直播间；自动由服务端选择清晰度，权限和直播源限制仍适用。当前直播间的手动选择保持不变。',
+                            ),
                           ),
-                        ),
+                        ],
                         ListTile(
                           title: const Text('直播流偏好'),
                           subtitle: Text(s.liveStreamPreference.label),
@@ -356,6 +481,33 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                             },
                           ),
                         ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: MobileMiniPlayerSettings(
+                            settings: s,
+                            onUpdate: _update,
+                          ),
+                        ),
+                        if (defaultTargetPlatform == TargetPlatform.android)
+                          AndroidAudioOutputSettings(
+                            value: s.androidAudioOutput,
+                            onDriver: (driver) => unawaited(
+                              _update(
+                                (c) => c.copyWith(
+                                  androidAudioOutput: c.androidAudioOutput
+                                      .copyWith(driver: driver),
+                                ),
+                              ),
+                            ),
+                            onMode: (mode) => unawaited(
+                              _update(
+                                (c) => c.copyWith(
+                                  androidAudioOutput: c.androidAudioOutput
+                                      .copyWith(mode: mode),
+                                ),
+                              ),
+                            ),
+                          ),
                         ListTile(
                           title: const Text('音量均衡'),
                           subtitle: DropdownButton<AudioNormalizationMode>(
@@ -397,7 +549,7 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                         const Padding(
                           padding: EdgeInsets.all(16),
                           child: Text(
-                            '默认清晰度、自动播放和续播用于新打开的点播内容。进入新直播间时会自动起播。播放页调整的倍速和音量由本次运行中的后续播放继承，重启后使用默认值。未在播放页调整时，修改默认值也会应用到当前播放。',
+                            '默认清晰度和续播用于新打开的点播内容。「自动播放」适用于普通点播。进入新直播间时会自动起播。播放页调整的倍速和音量由本次运行中的后续播放继承，重启后使用默认值。未在播放页调整时，修改默认值也会应用到当前播放。',
                           ),
                         ),
                       ],
@@ -421,6 +573,54 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                           '默认开启字幕',
                           s.subtitlesEnabled,
                           (c, v) => c.copyWith(subtitlesEnabled: v),
+                        ),
+                        ListTile(
+                          title: const Text('字幕字体'),
+                          subtitle: DropdownButton<SubtitleFontPreference>(
+                            isExpanded: true,
+                            value: s.subtitleFont,
+                            items: [
+                              for (final entry in {
+                                SubtitleFontPreference.interface: '跟随界面字体',
+                                SubtitleFontPreference.system: '系统默认',
+                                SubtitleFontPreference.harmonyOsSans:
+                                    'HarmonyOS Sans',
+                                SubtitleFontPreference.douyinSans: '抖音美好体',
+                                if (s.subtitleFont ==
+                                    SubtitleFontPreference.installed)
+                                  SubtitleFontPreference.installed: '已安装字体',
+                              }.entries)
+                                DropdownMenuItem(
+                                  value: entry.key,
+                                  child: Text(entry.value),
+                                ),
+                            ],
+                            onChanged: (font) {
+                              if (font == null) return;
+                              unawaited(
+                                _update((c) => c.copyWith(subtitleFont: font)),
+                              );
+                            },
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 16),
+                          child: SystemFontPicker(
+                            family:
+                                s.subtitleFont ==
+                                    SubtitleFontPreference.installed
+                                ? s.subtitleSystemFontFamily
+                                : null,
+                            onSelected: (family) => unawaited(
+                              _update(
+                                (c) => c.copyWith(
+                                  subtitleFont:
+                                      SubtitleFontPreference.installed,
+                                  subtitleSystemFontFamily: family,
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                         _slider(
                           '字幕字号',
@@ -482,6 +682,12 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                             },
                           ),
                         ),
+                        SponsorBlockServerSetting(
+                          serverUrl: s.sponsorBlockServerUrl,
+                          onChanged: (value) => _update(
+                            (c) => c.copyWith(sponsorBlockServerUrl: value),
+                          ),
+                        ),
                         _slider(
                           '跳过按钮底部距离',
                           s.sponsorBlockBottomPadding,
@@ -513,7 +719,7 @@ class _PlayerSettingsDialogState extends ConsumerState<_PlayerSettingsDialog> {
                         const Padding(
                           padding: EdgeInsets.all(16),
                           child: Text(
-                            '开启后向 bsbsb.top 查询当前 BV / CID 的社区片段。不会传递账号 Cookie，不上报跳过次数，也不提交片段。手动回看已跳过片段时不会反复自动跳过。',
+                            '开启后向所选服务器查询当前 BV / CID 的社区片段。不会传递账号 Cookie，不上报跳过次数，也不提交片段。手动回看已跳过片段时不会反复自动跳过。',
                           ),
                         ),
                       ],

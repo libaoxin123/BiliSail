@@ -13,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import '../../support/memory_settings_repository.dart';
+import '../../support/settings_snapshot.dart';
 
 void main() {
   test('legacy and invalid snapshots keep predictive Back enabled', () async {
@@ -72,7 +73,7 @@ void main() {
       jsonDecode(
         (await database.readSetting('preferences.v1'))!,
       )['schemaVersion'],
-      57,
+      expectedSettingsSnapshotVersion,
     );
   });
 
@@ -82,7 +83,7 @@ void main() {
       (tester) async {
         final repository = MemorySettingsRepository()..failWrites = failSave;
         final router = createBiliRouter(
-          initialLocation: '/settings',
+          initialLocation: '/settings?section=layout',
           playerBuilder: (_, _, _) => const SizedBox(),
         );
         addTearDown(router.dispose);
@@ -144,7 +145,7 @@ void main() {
     'predictive Back switch is only shown on Android',
     (tester) async {
       final router = createBiliRouter(
-        initialLocation: '/settings',
+        initialLocation: '/settings?section=layout',
         playerBuilder: (_, _, _) => const SizedBox(),
       );
       addTearDown(router.dispose);

@@ -1,3 +1,10 @@
+import '../video_enhancements.dart';
+
+/// Optional rendering controls scoped to the currently attached surface.
+abstract interface class EnhancedVideoOutput {
+  void setEnhancements(Object owner, VideoEnhancements value);
+}
+
 /// The presentation lifecycle of a video output, independent of playback.
 ///
 /// The engine owns the output. Attaching or detaching a view must not play,
@@ -22,4 +29,15 @@ abstract interface class VideoOutput {
 /// An optional, stable output associated with a playback runtime.
 abstract interface class VideoOutputSource {
   VideoOutput get videoOutput;
+}
+
+/// Optional identity of a native output that can supply completed video frames.
+/// Consumers must recheck it after a source change. No ownership is transferred.
+abstract interface class PictureInPictureOutput {
+  int? get pictureInPictureHandle;
+}
+
+/// Disabling automatic mode changes still permits HDR on an enabled display.
+abstract interface class SystemHdrOutput {
+  void setAutoSwitchSystemHdr(Object owner, bool enabled);
 }

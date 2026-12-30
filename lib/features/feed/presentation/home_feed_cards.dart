@@ -2,6 +2,8 @@ import '../../../domain/user.dart';
 
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/presentation/television_scope.dart';
+import '../../../shared/ui/television_browse_card.dart';
 import '../../../shared/ui/video_card.dart';
 import '../../../domain/video.dart';
 import '../../../shared/ui/app_cover_image.dart';
@@ -50,6 +52,7 @@ final class HomeVideoCard extends StatelessWidget {
           previewCid: entry.previewCid,
           title: entry.title,
           coverUrl: entry.coverUrl?.toString() ?? '',
+          cover43Url: entry.cover43Url,
           author: entry.authorName,
           authorId: UserId.tryParse(entry.authorMid),
           duration: entry.duration ?? Duration.zero,
@@ -94,7 +97,7 @@ final class _FavoriteFolderCardState extends State<FavoriteFolderCard> {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return Material(
+    final card = Material(
       color: Colors.transparent,
       borderRadius: BorderRadius.circular(6),
       child: InkWell(
@@ -280,6 +283,21 @@ final class _FavoriteFolderCardState extends State<FavoriteFolderCard> {
           ],
         ),
       ),
+    );
+    if (!TelevisionScope.active(context)) return card;
+    return TelevisionBrowseCard(
+      identity: (widget.entry.kind, widget.entry.id),
+      label: widget.entry.title,
+      onOpen: widget.onTap,
+      allowBackground: false,
+      actions: {
+        if (!widget.unsubscribing) ...{
+          '编辑信息': ?widget.onEdit,
+          '删除收藏夹': ?widget.onDelete,
+          '取消订阅': ?widget.onUnsubscribe,
+        },
+      },
+      child: card,
     );
   }
 }
